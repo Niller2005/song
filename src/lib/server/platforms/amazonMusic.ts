@@ -1,5 +1,5 @@
 import type { PlatformProvider, SongMetadata, PlatformResult } from './types';
-import { searchWeb, parseOpenGraph } from './searchHelper';
+import { searchVerifiedWeb, parseOpenGraph } from './searchHelper';
 
 export const amazonMusic: PlatformProvider = {
 	name: 'amazonMusic',
@@ -9,15 +9,18 @@ export const amazonMusic: PlatformProvider = {
 		return parseOpenGraph(url, 'amazonMusic');
 	},
 
-	async search(title: string, artist: string): Promise<PlatformResult | null> {
+	async search(
+		title: string,
+		artist: string,
+		type: 'song' | 'album' = 'song'
+	): Promise<PlatformResult | null> {
 		const query = `${title} ${artist} Amazon Music`;
-		const url = await searchWeb(query, 'music.amazon.com', /\/albums\/|tracks/);
-		if (url) {
-			return {
-				platform: 'amazonMusic',
-				url
-			};
-		}
-		return null;
+		const result = await searchVerifiedWeb(
+			query,
+			'music.amazon.com',
+			{ title, artist, type },
+			type === 'album' ? /^\/albums\/[^/]+\/?$/ : /^\/tracks\/[^/]+\/?$/
+		);
+		return result ? { platform: 'amazonMusic', ...result } : null;
 	}
 };

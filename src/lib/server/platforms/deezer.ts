@@ -1,5 +1,6 @@
 import type { PlatformProvider, SongMetadata, PlatformResult } from './types';
-import { searchWeb, parseOpenGraph } from './searchHelper';
+import { searchVerifiedWeb, parseOpenGraph } from './searchHelper';
+import { matchesRecording } from './matching';
 
 export const deezer: PlatformProvider = {
 	name: 'deezer',
@@ -43,22 +44,30 @@ export const deezer: PlatformProvider = {
 		}
 	},
 
-	async search(title: string, artist: string): Promise<PlatformResult | null> {
+	async search(
+		title: string,
+		artist: string,
+		type: 'song' | 'album' = 'song'
+	): Promise<PlatformResult | null> {
 		const query = `${title} ${artist}`;
 		try {
 			const res = await fetch(
-				`https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=5`
+				`https://api.deezer.com/search${type === 'album' ? '/album' : ''}?q=${encodeURIComponent(query)}&limit=5`
 			);
 			if (res.ok) {
 				const data = await res.json();
-				const track = data.data?.[0];
+				const track = data.data?.find(
+					(candidate: { title?: string; artist?: { name?: string }; link?: string }) =>
+						candidate.link &&
+						matchesRecording(title, artist, candidate.title, candidate.artist?.name)
+				);
 				if (track && track.link) {
 					return {
 						platform: 'deezer',
 						url: track.link,
 						title: track.title,
 						artistName: track.artist?.name,
-						thumbnailUrl: track.album?.cover_medium
+						thumbnailUrl: type === 'album' ? track.cover_medium : track.album?.cover_medium
 					};
 				}
 			}
@@ -66,12 +75,16 @@ export const deezer: PlatformProvider = {
 			console.error('Deezer API search failed, falling back to web search:', err);
 		}
 
-		// Fallback to searchWeb
-		const url = await searchWeb(query, 'deezer.com', /\/(track|album)\/\d+/);
-		if (url) {
+		const match = await searchVerifiedWeb(
+			query,
+			'deezer.com',
+			{ title, artist, type },
+			type === 'album' ? /\/album\/\d+/ : /\/track\/\d+/
+		);
+		if (match) {
 			return {
 				platform: 'deezer',
-				url
+				...match
 			};
 		}
 

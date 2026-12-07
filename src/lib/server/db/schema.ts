@@ -12,6 +12,7 @@ export const songs = sqliteTable('songs', {
 		.notNull()
 		.default('song'),
 	pageUrl: text('page_url'),
+	matchingVersion: integer('matching_version'),
 	createdAt: integer('created_at', { mode: 'timestamp' }).$defaultFn(() => new Date()),
 	updatedAt: integer('updated_at', { mode: 'timestamp' }).$defaultFn(() => new Date())
 });

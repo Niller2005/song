@@ -40,3 +40,10 @@ npm run build
 You can preview the production build with `npm run preview`.
 
 > To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+
+## Updating an existing database
+
+Before deploying the matching update, apply [`migrations/0001_matching_version.sql`](migrations/0001_matching_version.sql)
+once to the existing database. Existing share links keep their IDs; their platform matches are
+refreshed the next time they are opened. For a new development database, `bun run db:push`
+creates the current schema, so no separate migration is needed.

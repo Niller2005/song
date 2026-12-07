@@ -1,4 +1,5 @@
 import type { PlatformProvider, SongMetadata, PlatformResult } from './types';
+import { matchesRecording } from './matching';
 
 function extractTrackId(url: string): string | null {
 	// https://music.apple.com/us/album/name/123?i=456 -> 456
@@ -50,29 +51,35 @@ export const appleMusic: PlatformProvider = {
 		}
 	},
 
-	async search(title: string, artist: string): Promise<PlatformResult | null> {
+	async search(
+		title: string,
+		artist: string,
+		type: 'song' | 'album' = 'song'
+	): Promise<PlatformResult | null> {
 		try {
 			const term = encodeURIComponent(`${title} ${artist}`);
 			const res = await fetch(
-				`https://itunes.apple.com/search?term=${term}&media=music&entity=song&limit=5`
+				`https://itunes.apple.com/search?term=${term}&media=music&entity=${type === 'album' ? 'album' : 'song'}&limit=5`
 			);
 			if (!res.ok) return null;
 			const data = await res.json();
 
-			// Find best match by comparing title + artist
-			const track =
-				data.results?.find(
-					(r: any) =>
-						r.trackName?.toLowerCase().includes(title.toLowerCase()) ||
-						title.toLowerCase().includes(r.trackName?.toLowerCase())
-				) ?? data.results?.[0];
+			const track = data.results?.find(
+				(r: { trackName?: string; collectionName?: string; artistName?: string }) =>
+					matchesRecording(
+						title,
+						artist,
+						type === 'album' ? r.collectionName : r.trackName,
+						r.artistName
+					)
+			);
 
 			if (!track) return null;
 
 			return {
 				platform: 'appleMusic',
-				url: track.trackViewUrl,
-				title: track.trackName,
+				url: type === 'album' ? track.collectionViewUrl : track.trackViewUrl,
+				title: type === 'album' ? track.collectionName : track.trackName,
 				artistName: track.artistName,
 				thumbnailUrl: track.artworkUrl100?.replace('100x100', '600x600')
 			};

@@ -1,4 +1,5 @@
 import type { PlatformProvider, SongMetadata, PlatformResult } from './types';
+import { matchesRecording, normalizeMusicText } from './matching';
 
 const PIPED_INSTANCES = [
 	'https://pipedapi.kavin.rocks',
@@ -8,79 +9,77 @@ const PIPED_INSTANCES = [
 
 const INVIDIOUS_INSTANCES = ['https://inv.nadeko.net', 'https://invidious.nerdvpn.de'];
 
-interface CandidateVideo {
+export interface CandidateVideo {
 	id: string;
 	title: string;
 	uploader?: string;
 	thumbnailUrl?: string;
-	platformType: 'youtube' | 'youtubeMusic';
 }
 
-export const BLACKLIST_TERMS = [
-	'cover',
-	'remix',
-	'sped up',
-	'slowed',
-	'reverb',
-	'nightcore',
-	'instrumental',
-	'karaoke'
-];
-
-export function getActiveBlacklist(title: string, artist: string): string[] {
-	const lowerTitle = title.toLowerCase();
-	const lowerArtist = artist.toLowerCase();
-	return BLACKLIST_TERMS.filter(
-		(term) => !lowerTitle.includes(term) && !lowerArtist.includes(term)
-	);
+function videoRecording(title: string, uploader: string) {
+	const artistName = uploader.replace(/\s+[-–—]\s+Topic$/i, '').trim();
+	const cleanTitle = title
+		.replace(/\s*[(\[]official (?:music video|video|audio)[)\]]\s*$/i, '')
+		.trim();
+	const [prefix, ...rest] = cleanTitle.split(/\s+[-–—]\s+/);
+	return {
+		title:
+			rest.length && normalizeMusicText(prefix) === normalizeMusicText(artistName)
+				? rest.join(' - ')
+				: cleanTitle,
+		artistName
+	};
 }
 
 export function selectBestVideo(
 	candidates: CandidateVideo[],
-	activeBlacklist: string[],
+	artist: string,
+	title: string,
+	start = 0
+): CandidateVideo | null {
+	for (let i = start; i < candidates.length; i++) {
+		const video = candidates[i];
+		const recording = videoRecording(video.title, video.uploader ?? '');
+		if (matchesRecording(title, artist, recording.title, recording.artistName)) return video;
+	}
+	return null;
+}
+
+async function findVerifiedVideo(
+	candidates: CandidateVideo[],
+	platform: 'youtube' | 'youtubeMusic',
 	artist: string,
 	title: string
-): CandidateVideo | null {
-	if (candidates.length === 0) return null;
+): Promise<PlatformResult | null> {
+	let start = 0;
+	while (start < candidates.length) {
+		const candidate = selectBestVideo(candidates, artist, title, start);
+		if (!candidate) return null;
+		start = candidates.indexOf(candidate, start) + 1;
+		if (!/^[\w-]{11}$/.test(candidate.id)) continue;
+		try {
+			const res = await fetch(
+				`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${candidate.id}&format=json`,
+				{ signal: AbortSignal.timeout(5000) }
+			);
+			if (!res.ok) continue;
+			const data = await res.json();
+			if (typeof data.title !== 'string' || typeof data.author_name !== 'string') continue;
+			const recording = videoRecording(data.title, data.author_name);
+			if (!matchesRecording(title, artist, recording.title, recording.artistName)) continue;
 
-	const lowerArtist = artist.toLowerCase();
-	const lowerTitle = title.toLowerCase();
-
-	const scored = candidates.map((video) => {
-		let score = 0;
-		const lowerVideoTitle = video.title.toLowerCase();
-		const lowerUploader = (video.uploader ?? '').toLowerCase();
-
-		// 1. Blacklist penalty (fatal unless everything is blacklisted, but let's make it a massive penalty)
-		const isBlacklisted = activeBlacklist.some((term) => lowerVideoTitle.includes(term));
-		if (isBlacklisted) {
-			score -= 1000;
+			return {
+				platform,
+				url: `https://${platform === 'youtube' ? 'www' : 'music'}.youtube.com/watch?v=${candidate.id}`,
+				...recording,
+				thumbnailUrl:
+					candidate.thumbnailUrl ?? `https://i.ytimg.com/vi/${candidate.id}/hqdefault.jpg`
+			};
+		} catch {
+			continue;
 		}
-
-		// 2. Artist match in uploader/channel name
-		if (lowerUploader) {
-			if (lowerUploader === lowerArtist || lowerUploader.includes(lowerArtist)) {
-				score += 100;
-			}
-		}
-
-		// 3. Artist match in title
-		if (lowerVideoTitle.includes(lowerArtist)) {
-			score += 50;
-		}
-
-		// 4. Exact/partial title match bonus
-		if (lowerVideoTitle.includes(lowerTitle)) {
-			score += 30;
-		}
-
-		return { video, score };
-	});
-
-	// Sort by score descending
-	scored.sort((a, b) => b.score - a.score);
-
-	return scored[0].video;
+	}
+	return null;
 }
 
 export async function pipedFetch(path: string): Promise<Response | null> {
@@ -157,66 +156,8 @@ export async function scrapeDirectHtml(encodedQuery: string): Promise<CandidateV
 				id: videoId,
 				title: videoTitle,
 				uploader,
-				thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-				platformType: 'youtube'
+				thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
 			});
-		}
-
-		// Also look for lockupViewModel segments (often used for official mixes/playlists on the search page)
-		const lockupSegments = html.split('"lockupViewModel":');
-		for (let i = 1; i < lockupSegments.length; i++) {
-			const segment = lockupSegments[i];
-			const watchMatch = segment.match(/"watchEndpoint"\s*:\s*\{\s*"videoId"\s*:\s*"([^"]+)"/);
-			if (!watchMatch) continue;
-			const videoId = watchMatch[1];
-
-			const titleMatch = segment.match(/"title"\s*:\s*\{\s*"content"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-			let videoTitle = '';
-			if (titleMatch) {
-				try {
-					videoTitle = JSON.parse(`"${titleMatch[1]}"`);
-				} catch {
-					videoTitle = titleMatch[1];
-				}
-			}
-
-			if (videoTitle) {
-				// Clean up "Mix – " or "Mix - " prefix if present
-				if (videoTitle.startsWith('Mix – ')) {
-					videoTitle = videoTitle.replace(/^Mix – /, '');
-				} else if (videoTitle.startsWith('Mix - ')) {
-					videoTitle = videoTitle.replace(/^Mix - /, '');
-				}
-
-				let uploader = '';
-				const subSimpleMatch = segment.match(
-					/"subtitle"\s*:\s*\{\s*"simpleText"\s*:\s*"((?:[^"\\]|\\.)*)"/
-				);
-				const subRunsMatch = segment.match(
-					/"subtitle"\s*:\s*\{\s*"runs"\s*:\s*\[\s*\{\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)"/
-				);
-				if (subSimpleMatch) {
-					try {
-						uploader = JSON.parse(`"${subSimpleMatch[1]}"`);
-					} catch {
-						uploader = subSimpleMatch[1];
-					}
-				} else if (subRunsMatch) {
-					try {
-						uploader = JSON.parse(`"${subRunsMatch[1]}"`);
-					} catch {
-						uploader = subRunsMatch[1];
-					}
-				}
-
-				candidates.push({
-					id: videoId,
-					title: videoTitle,
-					uploader,
-					thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-					platformType: 'youtube'
-				});
-			}
 		}
 
 		return candidates;
@@ -259,23 +200,15 @@ export const youtube: PlatformProvider = {
 		}
 	},
 
-	async search(title: string, artist: string): Promise<PlatformResult | null> {
-		const activeBlacklist = getActiveBlacklist(title, artist);
+	async search(title: string, artist: string, type = 'song'): Promise<PlatformResult | null> {
+		if (type !== 'song') return null;
 		const query = `${title} ${artist}`;
 		const encodedQuery = encodeURIComponent(query);
 
 		// 1. Direct HTML Scraper
 		const candidates = await scrapeDirectHtml(encodedQuery);
-		const chosen = selectBestVideo(candidates, activeBlacklist, artist, title);
-		if (chosen) {
-			return {
-				platform: 'youtube',
-				url: `https://www.youtube.com/watch?v=${chosen.id}`,
-				title: title,
-				artistName: artist,
-				thumbnailUrl: chosen.thumbnailUrl ?? `https://i.ytimg.com/vi/${chosen.id}/hqdefault.jpg`
-			};
-		}
+		const directMatch = await findVerifiedVideo(candidates, 'youtube', artist, title);
+		if (directMatch) return directMatch;
 
 		// 2. Piped (with filter=videos)
 		try {
@@ -294,22 +227,13 @@ export const youtube: PlatformProvider = {
 							id,
 							title: item.title ?? '',
 							uploader: item.uploaderName,
-							thumbnailUrl: item.thumbnail,
-							platformType: 'youtube'
+							thumbnailUrl: item.thumbnail
 						});
 					}
 				}
 
-				const pipedChosen = selectBestVideo(pipedCandidates, activeBlacklist, artist, title);
-				if (pipedChosen) {
-					return {
-						platform: 'youtube',
-						url: `https://www.youtube.com/watch?v=${pipedChosen.id}`,
-						title: pipedChosen.title || title,
-						artistName: pipedChosen.uploader || artist,
-						thumbnailUrl: pipedChosen.thumbnailUrl
-					};
-				}
+				const pipedMatch = await findVerifiedVideo(pipedCandidates, 'youtube', artist, title);
+				if (pipedMatch) return pipedMatch;
 			}
 		} catch (err) {
 			console.error('YouTube Piped search failed:', err);
@@ -333,27 +257,18 @@ export const youtube: PlatformProvider = {
 							id: item.videoId,
 							title: item.title ?? '',
 							uploader: item.author,
-							thumbnailUrl: item.videoThumbnails?.[0]?.url,
-							platformType: 'youtube'
+							thumbnailUrl: item.videoThumbnails?.[0]?.url
 						});
 					}
 				}
 
-				const invidiousChosen = selectBestVideo(
+				const invidiousMatch = await findVerifiedVideo(
 					invidiousCandidates,
-					activeBlacklist,
+					'youtube',
 					artist,
 					title
 				);
-				if (invidiousChosen) {
-					return {
-						platform: 'youtube',
-						url: `https://www.youtube.com/watch?v=${invidiousChosen.id}`,
-						title: invidiousChosen.title || title,
-						artistName: invidiousChosen.uploader || artist,
-						thumbnailUrl: invidiousChosen.thumbnailUrl
-					};
-				}
+				if (invidiousMatch) return invidiousMatch;
 			} catch {
 				continue;
 			}
@@ -396,8 +311,8 @@ export const youtubeMusic: PlatformProvider = {
 		}
 	},
 
-	async search(title: string, artist: string): Promise<PlatformResult | null> {
-		const activeBlacklist = getActiveBlacklist(title, artist);
+	async search(title: string, artist: string, type = 'song'): Promise<PlatformResult | null> {
+		if (type !== 'song') return null;
 		const query = `${title} ${artist}`;
 		const encodedQuery = encodeURIComponent(query);
 
@@ -418,22 +333,13 @@ export const youtubeMusic: PlatformProvider = {
 							id,
 							title: item.title ?? '',
 							uploader: item.uploaderName,
-							thumbnailUrl: item.thumbnail,
-							platformType: 'youtubeMusic'
+							thumbnailUrl: item.thumbnail
 						});
 					}
 				}
 
-				const chosen = selectBestVideo(candidates, activeBlacklist, artist, title);
-				if (chosen) {
-					return {
-						platform: 'youtubeMusic',
-						url: `https://music.youtube.com/watch?v=${chosen.id}`,
-						title: chosen.title || title,
-						artistName: chosen.uploader || artist,
-						thumbnailUrl: chosen.thumbnailUrl
-					};
-				}
+				const pipedMatch = await findVerifiedVideo(candidates, 'youtubeMusic', artist, title);
+				if (pipedMatch) return pipedMatch;
 			}
 		} catch (err) {
 			console.error('YouTube Music Piped search failed:', err);
@@ -441,17 +347,11 @@ export const youtubeMusic: PlatformProvider = {
 
 		// 2. Direct HTML search fallback
 		const directCandidates = await scrapeDirectHtml(encodedQuery);
-		const chosen = selectBestVideo(directCandidates, activeBlacklist, artist, title);
-		if (chosen) {
-			return {
-				platform: 'youtubeMusic',
-				url: `https://music.youtube.com/watch?v=${chosen.id}`,
-				title: title,
-				artistName: artist,
-				thumbnailUrl: chosen.thumbnailUrl ?? `https://i.ytimg.com/vi/${chosen.id}/hqdefault.jpg`
-			};
-		}
-
-		return null;
+		return findVerifiedVideo(
+			directCandidates.filter((candidate) => /\s+[-–—]\s+Topic$/i.test(candidate.uploader ?? '')),
+			'youtubeMusic',
+			artist,
+			title
+		);
 	}
 };

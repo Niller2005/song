@@ -1,188 +1,256 @@
 import type { SongMetadata } from './types';
+import { matchesRecording } from './matching';
 
-/**
- * Searches DuckDuckGo HTML search for a direct matching link.
- * Extracts redirected URLs from `uddg=([^&"]+)` query parameters.
- * Decodes and checks if they match filterDomain and pathPattern.
- */
-export async function searchWeb(
-	query: string,
-	filterDomain: string,
-	pathPattern?: RegExp
-): Promise<string | null> {
+const approvedDomains = [
+	'music.amazon.com',
+	'amazon.com',
+	'anghami.com',
+	'audiomack.com',
+	'audius.co',
+	'boomplay.com',
+	'deezer.com',
+	'napster.com',
+	'pandora.com',
+	'soundcloud.com',
+	'tidal.com',
+	'music.yandex.ru',
+	'music.yandex.com',
+	'music.apple.com',
+	'open.spotify.com',
+	'youtube.com',
+	'music.youtube.com'
+];
+const headers = {
+	'User-Agent':
+		'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+	Accept: 'text/html,application/xhtml+xml',
+	'Accept-Language': 'en-US,en;q=0.5'
+};
+type RecordingMatch = { title: string; artist: string; type: 'song' | 'album' };
+
+function isDomain(host: string, domain: string): boolean {
+	return host === domain || host.endsWith(`.${domain}`);
+}
+
+function safeUrl(value: string, domains: readonly string[]): URL | null {
 	try {
-		const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-		const res = await fetch(searchUrl, {
-			headers: {
-				'User-Agent':
-					'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-				Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-				'Accept-Language': 'en-US,en;q=0.5'
-			},
-			signal: AbortSignal.timeout(6000)
-		});
-
-		if (!res.ok) {
-			return null;
-		}
-
-		const html = await res.text();
-
-		// DuckDuckGo HTML returns search results containing <a class="result__url" href="..."> or links containing uddg=...
-		// Let's use a regex to extract all uddg= links.
-		// DDG links look like: //duckduckgo.com/l/?kh=-1&uddg=https%3A%2F%2Fmusic.apple.com%2F...
-		const uddgRegex = /uddg=([^&"'>]+)/g;
-		let match;
-		const urls: string[] = [];
-
-		while ((match = uddgRegex.exec(html)) !== null) {
-			try {
-				const decodedUrl = decodeURIComponent(match[1]);
-				urls.push(decodedUrl);
-			} catch {
-				// Ignore decoding errors
-			}
-		}
-
-		// Also look for absolute URLs directly that might match the filter domain in the HTML
-		const hrefRegex = /href="([^"]+)"/g;
-		while ((match = hrefRegex.exec(html)) !== null) {
-			const link = match[1];
-			if (link.includes(filterDomain)) {
-				urls.push(link);
-			}
-		}
-
-		for (const url of urls) {
-			try {
-				const u = new URL(url);
-				if (u.hostname.includes(filterDomain)) {
-					if (pathPattern && !pathPattern.test(u.pathname)) {
-						continue;
-					}
-					return url;
-				}
-			} catch {
-				// Invalid URL structure
-			}
-		}
-
-		return null;
-	} catch (err) {
-		console.error(`searchWeb failed for query: "${query}" on domain "${filterDomain}":`, err);
+		const url = new URL(value);
+		if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+		if (!approvedDomains.some((domain) => isDomain(url.hostname, domain))) return null;
+		return domains.some((domain) => isDomain(url.hostname, domain)) ? url : null;
+	} catch {
 		return null;
 	}
 }
 
-/**
- * Generic OpenGraph metadata parser:
- * - Fetches the page with a browser-like User-Agent.
- * - Parses og:title, og:image, and artist details (music:musician, og:audio:artist, etc. or title tags).
- */
+function decodeHtml(value: string): string {
+	return value.replace(/&(#x[\da-f]+|#\d+|amp|quot|apos|lt|gt|nbsp);/gi, (entity, code: string) => {
+		if (code[0] === '#') {
+			const point =
+				code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+			return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : entity;
+		}
+		return (
+			({ amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ' } as Record<string, string>)[
+				code.toLowerCase()
+			] ?? entity
+		);
+	});
+}
+
+async function fetchPage(url: string): Promise<string | null> {
+	const response = await fetch(url, {
+		headers,
+		redirect: 'manual',
+		signal: AbortSignal.timeout(6000)
+	});
+	// Never follow a search candidate's unchecked redirect destination.
+	if (!response.ok || response.redirected) return null;
+	return response.text();
+}
+
+async function searchCandidates(
+	query: string,
+	domains: readonly string[],
+	pathPattern: RegExp
+): Promise<string[]> {
+	const html = await fetchPage(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`);
+	if (!html) return [];
+	const urls = new Set<string>();
+	const consider = (value: string) => {
+		const url = safeUrl(decodeHtml(value), domains);
+		pathPattern.lastIndex = 0;
+		if (!url || !pathPattern.test(url.pathname)) return;
+		url.hash = '';
+		urls.add(url.href);
+	};
+	for (const match of html.matchAll(/uddg=([^&"'>]+)/g)) {
+		try {
+			consider(decodeURIComponent(match[1]));
+		} catch {
+			// A malformed search-result escape is not a candidate.
+		}
+		if (urls.size >= 5) break;
+	}
+	if (urls.size < 5) {
+		for (const match of html.matchAll(/href=["']([^"']+)["']/g)) {
+			consider(match[1]);
+			if (urls.size >= 5) break;
+		}
+	}
+	return [...urls];
+}
+
+function parseMetadata(
+	html: string,
+	sourcePlatform: string,
+	expected?: RecordingMatch
+): SongMetadata | null {
+	const meta = new Map<string, string>();
+	for (const tag of html.matchAll(/<meta\b[^>]*>/gi)) {
+		const attributes = new Map<string, string>();
+		for (const attribute of tag[0].matchAll(/([\w:-]+)\s*=\s*(["'])(.*?)\2/gs)) {
+			attributes.set(attribute[1].toLowerCase(), decodeHtml(attribute[3]));
+		}
+		const key = attributes.get('property') ?? attributes.get('name');
+		const content = attributes.get('content');
+		if (key && content && !meta.has(key.toLowerCase())) meta.set(key.toLowerCase(), content);
+	}
+	const clean = (text: string) =>
+		text
+			.replace(
+				/\s+(?:on\s+(?:Pandora|Amazon Music|Yandex(?: Music)?|Napster|Audiomack|Audius|Anghami|Boomplay|TIDAL|SoundCloud)|[|–—-]\s+(?:TIDAL|SoundCloud|Amazon Music))\s*$/i,
+				''
+			)
+			.trim();
+	const ogType = meta.get('og:type');
+	const declaredType = ogType?.includes('album')
+		? 'album'
+		: ogType?.includes('song')
+			? 'song'
+			: undefined;
+	if (expected && declaredType && expected.type !== declaredType) return null;
+	const pairs: { title: string; artistName: string; type?: 'song' | 'album' }[] = [];
+	const ogTitle = meta.get('og:title') ?? meta.get('twitter:title');
+	const artist = [
+		'og:audio:artist',
+		'music:artist',
+		'music:musician_description',
+		'music:creator',
+		'music:musician'
+	]
+		.map((key) => meta.get(key))
+		.find((name) => name && !/^(?:[a-z][\w+.-]*:|\/)/i.test(name));
+	const documentTitle = html.match(/<title\b[^>]*>([^<]+)<\/title>/i)?.[1];
+	for (const text of [ogTitle, documentTitle ? decodeHtml(documentTitle) : undefined]) {
+		if (!text) continue;
+		const title = clean(text);
+		if (artist) pairs.push({ title, artistName: clean(artist) });
+		// Prefer the actual OG recording title before the document-title fallback.
+		for (const separator of [' by ', ' - ', ' | ', ' — ', ' – ']) {
+			let offset = title.indexOf(separator);
+			while (offset !== -1) {
+				const left = title.slice(0, offset).trim();
+				const right = title.slice(offset + separator.length).trim();
+				if (separator === ' by ') pairs.push({ title: left, artistName: right });
+				else {
+					pairs.push({ title: right, artistName: left });
+					pairs.push({ title: left, artistName: right });
+				}
+				offset = title.indexOf(separator, offset + separator.length);
+			}
+		}
+	}
+	const addStructured = (value: unknown): void => {
+		if (Array.isArray(value)) {
+			for (const item of value) addStructured(item);
+			return;
+		}
+		if (!value || typeof value !== 'object') return;
+		const node = value as Record<string, unknown>;
+		if (Array.isArray(node['@graph'])) addStructured(node['@graph']);
+		const types = Array.isArray(node['@type']) ? node['@type'] : [node['@type']];
+		const type = types.includes('MusicRecording')
+			? 'song'
+			: types.includes('MusicAlbum')
+				? 'album'
+				: undefined;
+		if (!type || typeof node.name !== 'string') return;
+		const byArtist = Array.isArray(node.byArtist) ? node.byArtist : [node.byArtist];
+		for (const entry of byArtist) {
+			const name =
+				typeof entry === 'string'
+					? entry
+					: entry && typeof entry === 'object' && 'name' in entry
+						? entry.name
+						: null;
+			if (typeof name === 'string' && !/^(?:[a-z][\w+.-]*:|\/)/i.test(name)) {
+				pairs.push({ title: node.name, artistName: name, type });
+			}
+		}
+	};
+	for (const script of html.matchAll(
+		/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+	)) {
+		try {
+			addStructured(JSON.parse(script[1]));
+		} catch {
+			// Invalid JSON-LD does not make the other page metadata unusable.
+		}
+	}
+	const pair = expected
+		? pairs.find(
+				(candidate) =>
+					(!candidate.type || candidate.type === expected.type) &&
+					matchesRecording(expected.title, expected.artist, candidate.title, candidate.artistName)
+			)
+		: pairs[0];
+	if (!pair && (!ogTitle || expected)) return null;
+	return {
+		title: pair?.title ?? clean(ogTitle!),
+		artistName: pair?.artistName ?? 'Unknown Artist',
+		thumbnailUrl: meta.get('og:image') ?? meta.get('twitter:image') ?? null,
+		type: pair?.type ?? declaredType ?? 'song',
+		sourcePlatform
+	};
+}
+
+export async function searchVerifiedWeb(
+	query: string,
+	filterDomain: string | readonly string[],
+	match: { title: string; artist: string; type: 'song' | 'album' },
+	pathPattern: RegExp
+): Promise<{ url: string; title: string; artistName: string } | null> {
+	const domains = typeof filterDomain === 'string' ? [filterDomain] : filterDomain;
+	try {
+		const urls = await searchCandidates(query, domains, pathPattern);
+		// Keep both the shortlist and concurrent candidate requests bounded.
+		const results = await Promise.all(
+			urls.map(async (url) => {
+				try {
+					const html = await fetchPage(url);
+					const metadata = html ? parseMetadata(html, '', match) : null;
+					return metadata ? { url, title: metadata.title, artistName: metadata.artistName } : null;
+				} catch {
+					return null;
+				}
+			})
+		);
+		return results.find((result) => result !== null) ?? null;
+	} catch {
+		return null;
+	}
+}
+
 export async function parseOpenGraph(
 	url: string,
 	sourcePlatform: string
 ): Promise<SongMetadata | null> {
+	const candidate = safeUrl(url, approvedDomains);
+	if (!candidate) return null;
 	try {
-		const res = await fetch(url, {
-			headers: {
-				'User-Agent':
-					'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-				Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-				'Accept-Language': 'en-US,en;q=0.5'
-			},
-			signal: AbortSignal.timeout(6000)
-		});
-
-		if (!res.ok) {
-			return null;
-		}
-
-		const html = await res.text();
-
-		// Helper to extract content by property attribute
-		const getMetaProperty = (property: string): string | null => {
-			const regex = new RegExp(
-				`<meta[^>]*(?:property|name)=["']${property}["'][^>]*content=["']([^"']+)["']`,
-				'i'
-			);
-			const match = html.match(regex);
-			if (match) return match[1];
-
-			// Try other ordering (content first, then property)
-			const reverseRegex = new RegExp(
-				`<meta[^>]*content=["']([^"']+)["'][^>]*(?:property|name)=["']${property}["']`,
-				'i'
-			);
-			const reverseMatch = html.match(reverseRegex);
-			return reverseMatch ? reverseMatch[1] : null;
-		};
-
-		const ogTitle = getMetaProperty('og:title') || getMetaProperty('twitter:title');
-		const ogImage = getMetaProperty('og:image') || getMetaProperty('twitter:image');
-		const ogType = getMetaProperty('og:type');
-
-		// Artist details can be in various tags
-		let artistName =
-			getMetaProperty('music:musician') ||
-			getMetaProperty('music:musician_description') ||
-			getMetaProperty('og:audio:artist') ||
-			getMetaProperty('music:creator') ||
-			getMetaProperty('twitter:creator');
-
-		if (!ogTitle) {
-			return null;
-		}
-
-		// Fallback for artist name or clean title/artist if title includes separator
-		let title = ogTitle;
-		if (!artistName) {
-			// Try parsing <title> or og:title. E.g. "Song Name - Single by Artist" or "Artist - Song Name"
-			const titleTagMatch = html.match(/<title>([^<]+)<\/title>/i);
-			const titleText = titleTagMatch ? titleTagMatch[1] : ogTitle;
-
-			const separators = [' - ', ' | ', ' — ', ' by '];
-			for (const sep of separators) {
-				if (titleText.includes(sep)) {
-					const parts = titleText.split(sep);
-					// Usually "Artist - Song" or "Song by Artist"
-					if (sep === ' by ') {
-						title = parts[0].trim();
-						artistName = parts[1].trim();
-					} else {
-						// Guessing order based on common patterns.
-						// Let's assume parts[0] is artist or title.
-						artistName = parts[0].trim();
-						title = parts[1].trim();
-					}
-					break;
-				}
-			}
-		}
-
-		// Clean up titles or artists that might have "on Pandora", "on Amazon Music", etc.
-		if (artistName) {
-			artistName = artistName
-				.replace(
-					/\s+on\s+(?:Pandora|Amazon Music|Yandex|Napster|Audiomack|Audius|Anghami|Boomplay)/i,
-					''
-				)
-				.trim();
-		}
-		title = title
-			.replace(
-				/\s+on\s+(?:Pandora|Amazon Music|Yandex|Napster|Audiomack|Audius|Anghami|Boomplay)/i,
-				''
-			)
-			.trim();
-
-		return {
-			title: title || 'Unknown Title',
-			artistName: artistName || 'Unknown Artist',
-			thumbnailUrl: ogImage || null,
-			type: ogType?.includes('album') ? 'album' : 'song',
-			sourcePlatform
-		};
+		const html = await fetchPage(candidate.href);
+		return html ? parseMetadata(html, sourcePlatform) : null;
 	} catch (err) {
 		console.error(`parseOpenGraph failed for URL "${url}":`, err);
 		return null;

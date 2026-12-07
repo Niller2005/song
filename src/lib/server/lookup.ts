@@ -1,6 +1,6 @@
 import { db } from './db';
 import { songs, platformLinks, urlLookups } from './db/schema';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { providers } from './platforms';
 import type { SongMetadata } from './platforms';
 
@@ -94,55 +94,14 @@ const isUuid = (str: string) =>
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str) ||
 	str.startsWith('uuid-');
 
-export async function lookupSong(inputUrl: string): Promise<SongResult> {
-	const normalized = normalizeUrl(inputUrl);
+const MATCHING_VERSION = 1;
+const refreshes = new Map<string, Promise<void>>();
 
-	// 1. Check cache
-	const cached = await db.query.urlLookups.findFirst({
-		where: eq(urlLookups.url, normalized)
-	});
-
-	if (cached) {
-		const song = await db.query.songs.findFirst({
-			where: eq(songs.id, cached.songId)
-		});
-		if (song) {
-			const links = await db.select().from(platformLinks).where(eq(platformLinks.songId, song.id));
-
-			// Extract short/clean URL ID from the composite ID if it is of form prefix-id
-			// Let's parse out the prefix from the song.id or just use the prefix from cached/lookup
-			const hasPrefixMatch = song.id.match(/^([a-z]+)-(.+)$/);
-			const shortId = hasPrefixMatch && !isUuid(song.id) ? hasPrefixMatch[2] : song.id;
-			const songPrefix = hasPrefixMatch && !isUuid(song.id) ? hasPrefixMatch[1] : 's';
-
-			return {
-				id: shortId,
-				title: song.title,
-				artistName: song.artistName,
-				thumbnailUrl: song.thumbnailUrl,
-				type: song.type,
-				pageUrl: song.pageUrl || `/${songPrefix}/${shortId}`,
-				platforms: links.map((l) => ({
-					platform: l.platform,
-					url: l.url,
-					nativeAppUriMobile: l.nativeAppUriMobile,
-					nativeAppUriDesktop: l.nativeAppUriDesktop
-				})),
-				cached: true
-			};
-		}
-	}
-
-	// 2. Parse the input URL to get metadata from the source platform (Sequential local providers lookup)
+async function findRecording(sourceUrl: string, songId: string) {
 	let metadata: SongMetadata | null = null;
-	let sourcePlatformUrl: { platform: string; url: string } | null = null;
-
 	for (const provider of providers) {
-		metadata = await provider.parseUrl(normalized);
-		if (metadata) {
-			sourcePlatformUrl = { platform: provider.name, url: normalized };
-			break;
-		}
+		metadata = await provider.parseUrl(sourceUrl);
+		if (metadata) break;
 	}
 
 	if (!metadata) {
@@ -152,106 +111,140 @@ export async function lookupSong(inputUrl: string): Promise<SongResult> {
 		throw new Error(`Could not recognize this URL. Supported platforms: ${supportedList}`);
 	}
 
-	// 3. Search other platforms in parallel
+	const recording = metadata;
 	const searchResults = await Promise.allSettled(
 		providers
-			.filter((p) => p.name !== metadata!.sourcePlatform)
-			.map(async (p) => {
-				const result = await p.search(metadata!.title, metadata!.artistName);
-				return result;
-			})
+			.filter((provider) => provider.name !== recording.sourcePlatform)
+			.map((provider) => provider.search(recording.title, recording.artistName, recording.type))
 	);
-
-	// Collect all platform links
-	const platformEntries: Array<{
-		id: string;
-		songId: string;
-		platform: string;
-		url: string;
-		nativeAppUriMobile: string | null;
-		nativeAppUriDesktop: string | null;
-		entityId: string | null;
-	}> = [];
-
-	const extracted = extractNativeId(normalized);
-	const songId = extracted ? `${extracted.prefix}-${extracted.id}` : crypto.randomUUID();
-	const prefix = extracted ? extracted.prefix : 's';
-	const pageId = extracted ? extracted.id : songId;
-
-	// Add source platform
-	if (sourcePlatformUrl) {
-		let platform = sourcePlatformUrl.platform;
-		if (metadata.sourcePlatform === 'youtubeMusic' || metadata.sourcePlatform === 'youtube') {
-			platform = metadata.sourcePlatform;
-		}
-		platformEntries.push({
+	const entries: Array<typeof platformLinks.$inferInsert> = [];
+	const addLink = (platform: string, url: string) => {
+		entries.push({
 			id: crypto.randomUUID(),
 			songId,
 			platform,
-			url: sourcePlatformUrl.url,
+			url,
 			nativeAppUriMobile: null,
 			nativeAppUriDesktop: null,
 			entityId: null
 		});
-	}
+	};
 
-	// Add search results
+	// Legacy refreshes recover the source from its position ahead of derived matches.
+	addLink(recording.sourcePlatform, sourceUrl);
 	for (const result of searchResults) {
 		if (result.status === 'rejected') {
 			console.error('Platform search failed:', result.reason);
-		}
-		if (result.status === 'fulfilled' && result.value) {
-			const r = result.value;
-			platformEntries.push({
-				id: crypto.randomUUID(),
-				songId,
-				platform: r.platform,
-				url: r.url,
-				nativeAppUriMobile: null,
-				nativeAppUriDesktop: null,
-				entityId: null
-			});
+		} else if (result.value) {
+			addLink(result.value.platform, result.value.url);
 		}
 	}
+	return { metadata: recording, entries };
+}
 
-	// 4. Save to DB
-	await db.insert(songs).values({
-		id: songId,
-		title: metadata.title,
-		artistName: metadata.artistName,
-		thumbnailUrl: metadata.thumbnailUrl,
-		type: metadata.type,
-		pageUrl: null
+async function saveRecording(sourceUrl: string, songId: string, replace: boolean) {
+	// Do network work before opening the write transaction.
+	const { metadata, entries } = await findRecording(sourceUrl, songId);
+	await db.transaction(async (tx) => {
+		const values = {
+			title: metadata.title,
+			artistName: metadata.artistName,
+			thumbnailUrl: metadata.thumbnailUrl,
+			type: metadata.type,
+			matchingVersion: MATCHING_VERSION,
+			updatedAt: new Date()
+		};
+		if (replace) {
+			// Preserve the share ID, created time and user-assigned canonical page URL.
+			await tx.update(songs).set(values).where(eq(songs.id, songId));
+			await tx.delete(platformLinks).where(eq(platformLinks.songId, songId));
+			await tx.delete(urlLookups).where(eq(urlLookups.songId, songId));
+		} else {
+			await tx.insert(songs).values({ id: songId, ...values, pageUrl: null });
+		}
+		await tx.insert(platformLinks).values(entries);
+		await tx
+			.insert(urlLookups)
+			.values(entries.map((entry) => ({ url: normalizeUrl(entry.url), songId })))
+			.onConflictDoNothing();
 	});
+}
 
-	if (platformEntries.length > 0) {
-		await db.insert(platformLinks).values(platformEntries);
+async function refreshLegacySong(songId: string): Promise<void> {
+	const pending = refreshes.get(songId);
+	if (pending) return pending;
+	const refresh = (async () => {
+		const song = await db.query.songs.findFirst({ where: eq(songs.id, songId) });
+		if (!song || song.matchingVersion === MATCHING_VERSION) return;
+		// Legacy lookup inserted the source first, before every cross-provider match.
+		// UUIDs and platform names do not encode that provenance; SQLite rowid does.
+		const [source] = await db
+			.select()
+			.from(platformLinks)
+			.where(eq(platformLinks.songId, songId))
+			.orderBy(sql`rowid`)
+			.limit(1);
+		if (!source) throw new Error('Cached song has no source URL');
+		await saveRecording(source.url, songId, true);
+	})();
+	refreshes.set(songId, refresh);
+	try {
+		await refresh;
+	} finally {
+		refreshes.delete(songId);
 	}
+}
 
-	// Cache input URL
-	await db.insert(urlLookups).values({ url: normalized, songId }).onConflictDoNothing();
-
-	// Cache all found platform URLs
-	for (const entry of platformEntries) {
-		const normUrl = normalizeUrl(entry.url);
-		if (normUrl !== normalized) {
-			await db.insert(urlLookups).values({ url: normUrl, songId }).onConflictDoNothing();
-		}
+export async function getSongById(
+	songId: string,
+	fallbackPageUrl?: string
+): Promise<SongResult | null> {
+	let song = await db.query.songs.findFirst({ where: eq(songs.id, songId) });
+	if (song && song.matchingVersion !== MATCHING_VERSION) {
+		await refreshLegacySong(songId);
+		song = await db.query.songs.findFirst({ where: eq(songs.id, songId) });
 	}
-
+	if (!song) return null;
+	const links = await db.select().from(platformLinks).where(eq(platformLinks.songId, songId));
+	const match = !isUuid(song.id) ? song.id.match(/^([a-z]+)-(.+)$/) : null;
+	const shortId = match ? match[2] : song.id;
+	const prefix = match ? match[1] : 's';
 	return {
-		id: pageId,
-		title: metadata.title,
-		artistName: metadata.artistName,
-		thumbnailUrl: metadata.thumbnailUrl,
-		type: metadata.type,
-		pageUrl: `/${prefix}/${pageId}`,
-		platforms: platformEntries.map((e) => ({
-			platform: e.platform,
-			url: e.url,
-			nativeAppUriMobile: e.nativeAppUriMobile,
-			nativeAppUriDesktop: e.nativeAppUriDesktop
+		id: shortId,
+		title: song.title,
+		artistName: song.artistName,
+		thumbnailUrl: song.thumbnailUrl,
+		type: song.type,
+		pageUrl: song.pageUrl || fallbackPageUrl || `/${prefix}/${shortId}`,
+		platforms: links.map((link) => ({
+			platform: link.platform,
+			url: link.url,
+			nativeAppUriMobile: link.nativeAppUriMobile,
+			nativeAppUriDesktop: link.nativeAppUriDesktop
 		})),
-		cached: false
+		cached: true
 	};
+}
+
+export async function lookupSong(inputUrl: string): Promise<SongResult> {
+	const normalized = normalizeUrl(inputUrl);
+	const cached = await db.query.urlLookups.findFirst({
+		where: eq(urlLookups.url, normalized)
+	});
+	if (cached) {
+		const result = await getSongById(cached.songId);
+		// Refresh may have removed this alias because it belonged to a different
+		// recording. Never return the old song merely because it used to own it.
+		if (result?.platforms.some((link) => normalizeUrl(link.url) === normalized)) return result;
+	}
+
+	const extracted = extractNativeId(normalized);
+	const songId = extracted ? `${extracted.prefix}-${extracted.id}` : crypto.randomUUID();
+	// Native share identities can exist even if no alias was stored for this URL.
+	const existing = await getSongById(songId);
+	if (existing) return existing;
+	await saveRecording(normalized, songId, false);
+	const result = await getSongById(songId);
+	if (!result) throw new Error('Song could not be saved');
+	return { ...result, cached: false };
 }

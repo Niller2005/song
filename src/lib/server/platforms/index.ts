@@ -33,4 +33,3 @@ export const providers: PlatformProvider[] = [
 ];
 
 export type { PlatformProvider, PlatformResult, SongMetadata } from './types';
-export { searchWeb, parseOpenGraph } from './searchHelper';

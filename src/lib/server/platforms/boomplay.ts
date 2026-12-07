@@ -1,5 +1,5 @@
 import type { PlatformProvider, SongMetadata, PlatformResult } from './types';
-import { searchWeb, parseOpenGraph } from './searchHelper';
+import { searchVerifiedWeb, parseOpenGraph } from './searchHelper';
 
 export const boomplay: PlatformProvider = {
 	name: 'boomplay',
@@ -9,15 +9,18 @@ export const boomplay: PlatformProvider = {
 		return parseOpenGraph(url, 'boomplay');
 	},
 
-	async search(title: string, artist: string): Promise<PlatformResult | null> {
+	async search(
+		title: string,
+		artist: string,
+		type: 'song' | 'album' = 'song'
+	): Promise<PlatformResult | null> {
 		const query = `${title} ${artist} Boomplay`;
-		const url = await searchWeb(query, 'boomplay.com', /\/songs\/|\/albums\//);
-		if (url) {
-			return {
-				platform: 'boomplay',
-				url
-			};
-		}
-		return null;
+		const result = await searchVerifiedWeb(
+			query,
+			'boomplay.com',
+			{ title, artist, type },
+			type === 'album' ? /^\/albums\/\d+\/?$/ : /^\/songs\/\d+\/?$/
+		);
+		return result ? { platform: 'boomplay', ...result } : null;
 	}
 };

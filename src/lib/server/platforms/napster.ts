@@ -1,5 +1,5 @@
 import type { PlatformProvider, SongMetadata, PlatformResult } from './types';
-import { searchWeb, parseOpenGraph } from './searchHelper';
+import { searchVerifiedWeb, parseOpenGraph } from './searchHelper';
 
 export const napster: PlatformProvider = {
 	name: 'napster',
@@ -9,15 +9,20 @@ export const napster: PlatformProvider = {
 		return parseOpenGraph(url, 'napster');
 	},
 
-	async search(title: string, artist: string): Promise<PlatformResult | null> {
+	async search(
+		title: string,
+		artist: string,
+		type: 'song' | 'album' = 'song'
+	): Promise<PlatformResult | null> {
 		const query = `${title} ${artist} Napster`;
-		const url = await searchWeb(query, 'napster.com', /\/artist\/|\/album\//);
-		if (url) {
-			return {
-				platform: 'napster',
-				url
-			};
-		}
-		return null;
+		const result = await searchVerifiedWeb(
+			query,
+			'napster.com',
+			{ title, artist, type },
+			type === 'album'
+				? /^\/(?:(?:[a-z]{2}\/)?artist\/[^/]+\/)?album\/[^/]+\/?$/
+				: /^\/(?:(?:[a-z]{2}\/)?artist\/[^/]+\/album\/[^/]+\/)?track\/[^/]+\/?$/
+		);
+		return result ? { platform: 'napster', ...result } : null;
 	}
 };

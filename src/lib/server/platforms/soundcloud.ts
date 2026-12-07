@@ -1,5 +1,5 @@
 import type { PlatformProvider, SongMetadata, PlatformResult } from './types';
-import { searchWeb, parseOpenGraph } from './searchHelper';
+import { searchVerifiedWeb, parseOpenGraph } from './searchHelper';
 
 export const soundcloud: PlatformProvider = {
 	name: 'soundcloud',
@@ -22,13 +22,26 @@ export const soundcloud: PlatformProvider = {
 	},
 
 	async parseUrl(url: string): Promise<SongMetadata | null> {
-		if (!url.includes('soundcloud.com')) return null;
+		try {
+			const candidate = new URL(url);
+			if (
+				candidate.protocol !== 'https:' ||
+				candidate.username ||
+				candidate.password ||
+				candidate.port ||
+				(candidate.hostname !== 'soundcloud.com' && candidate.hostname !== 'www.soundcloud.com')
+			)
+				return null;
+		} catch {
+			return null;
+		}
 
 		try {
 			const res = await fetch(
-				`https://soundcloud.com/oembed?url=${encodeURIComponent(url)}&format=json`
+				`https://soundcloud.com/oembed?url=${encodeURIComponent(url)}&format=json`,
+				{ redirect: 'manual', signal: AbortSignal.timeout(6000) }
 			);
-			if (!res.ok) return null;
+			if (!res.ok || res.redirected) return null;
 			const data = await res.json();
 
 			// Title is typically "Track Name by Artist Name"
@@ -45,15 +58,20 @@ export const soundcloud: PlatformProvider = {
 		}
 	},
 
-	async search(title: string, artist: string): Promise<PlatformResult | null> {
+	async search(
+		title: string,
+		artist: string,
+		type: 'song' | 'album' = 'song'
+	): Promise<PlatformResult | null> {
 		const query = `${title} ${artist} SoundCloud`;
-		const url = await searchWeb(query, 'soundcloud.com');
-		if (url) {
-			return {
-				platform: 'soundcloud',
-				url
-			};
-		}
-		return null;
+		const result = await searchVerifiedWeb(
+			query,
+			'soundcloud.com',
+			{ title, artist, type },
+			type === 'album'
+				? /^\/[^/]+\/sets\/[^/]+\/?$/
+				: /^\/(?!discover\/|search\/|charts\/|you\/|stations\/)[^/]+\/(?!sets(?:\/|$)|tracks(?:\/|$)|albums(?:\/|$)|popular-tracks(?:\/|$)|reposts(?:\/|$)|likes(?:\/|$)|following(?:\/|$)|followers(?:\/|$))[^/]+\/?$/
+		);
+		return result ? { platform: 'soundcloud', ...result } : null;
 	}
 };

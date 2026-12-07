@@ -1,6 +1,7 @@
 import type { PlatformProvider, SongMetadata, PlatformResult } from './types';
 import { env } from '$env/dynamic/private';
-import { searchWeb, parseOpenGraph } from './searchHelper';
+import { searchVerifiedWeb, parseOpenGraph } from './searchHelper';
+import { matchesRecording } from './matching';
 
 function extractTrackId(url: string): string | null {
 	const match = url.match(/\/track\/(\d+)/);
@@ -73,9 +74,13 @@ export const tidal: PlatformProvider = {
 		}
 	},
 
-	async search(title: string, artist: string): Promise<PlatformResult | null> {
+	async search(
+		title: string,
+		artist: string,
+		type: 'song' | 'album' = 'song'
+	): Promise<PlatformResult | null> {
 		const query = `${title} ${artist}`;
-		const token = await getTidalToken();
+		const token = type === 'song' ? await getTidalToken() : null;
 
 		if (token) {
 			try {
@@ -88,7 +93,25 @@ export const tidal: PlatformProvider = {
 				);
 				if (res.ok) {
 					const data = await res.json();
-					const track = data.data?.[0] ?? data.tracks?.[0];
+					const track = (data.data ?? data.tracks)?.find(
+						(candidate: {
+							id?: string;
+							title?: string;
+							artists?: { name: string }[];
+							attributes?: { id?: string; title?: string; artists?: { name: string }[] };
+						}) => {
+							const attrs = candidate.attributes ?? candidate;
+							return (
+								(candidate.id ?? attrs.id) &&
+								matchesRecording(
+									title,
+									artist,
+									attrs.title,
+									attrs.artists?.map((a) => a.name).join(', ')
+								)
+							);
+						}
+					);
 					if (track) {
 						const attrs = track.attributes ?? track;
 						const trackId = track.id ?? attrs.id;
@@ -106,12 +129,16 @@ export const tidal: PlatformProvider = {
 			}
 		}
 
-		// Fallback to web search
-		const url = await searchWeb(`${query} Tidal`, 'tidal.com', /\/track\//);
-		if (url) {
+		const match = await searchVerifiedWeb(
+			`${query} Tidal`,
+			'tidal.com',
+			{ title, artist, type },
+			type === 'album' ? /\/album\/\d+/ : /\/track\/\d+/
+		);
+		if (match) {
 			return {
 				platform: 'tidal',
-				url
+				...match
 			};
 		}
 

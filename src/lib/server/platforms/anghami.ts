@@ -1,5 +1,5 @@
 import type { PlatformProvider, SongMetadata, PlatformResult } from './types';
-import { searchWeb, parseOpenGraph } from './searchHelper';
+import { searchVerifiedWeb, parseOpenGraph } from './searchHelper';
 
 export const anghami: PlatformProvider = {
 	name: 'anghami',
@@ -9,15 +9,18 @@ export const anghami: PlatformProvider = {
 		return parseOpenGraph(url, 'anghami');
 	},
 
-	async search(title: string, artist: string): Promise<PlatformResult | null> {
+	async search(
+		title: string,
+		artist: string,
+		type: 'song' | 'album' = 'song'
+	): Promise<PlatformResult | null> {
 		const query = `${title} ${artist} Anghami`;
-		const url = await searchWeb(query, 'anghami.com', /\/song\/|\/album\//);
-		if (url) {
-			return {
-				platform: 'anghami',
-				url
-			};
-		}
-		return null;
+		const result = await searchVerifiedWeb(
+			query,
+			'anghami.com',
+			{ title, artist, type },
+			type === 'album' ? /^\/album\/\d+\/?$/ : /^\/song\/\d+\/?$/
+		);
+		return result ? { platform: 'anghami', ...result } : null;
 	}
 };

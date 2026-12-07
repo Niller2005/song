@@ -1,5 +1,6 @@
 import type { PlatformProvider, SongMetadata, PlatformResult } from './types';
 import { env } from '$env/dynamic/private';
+import { matchesRecording, normalizeMusicText } from './matching';
 
 function extractTrackId(url: string): string | null {
 	const match = url.match(/open\.spotify\.com\/(?:intl-[a-z]{2}\/)?track\/([a-zA-Z0-9]+)/);
@@ -72,11 +73,11 @@ export const spotify: PlatformProvider = {
 					);
 					if (itunesRes.ok) {
 						const itunesData = await itunesRes.json();
-						// Find best match by title similarity
-						const match =
-							itunesData.results?.find(
-								(r: any) => r.trackName?.toLowerCase() === title.toLowerCase()
-							) ?? itunesData.results?.[0];
+						const match = itunesData.results?.find(
+							(r: { trackName?: string }) =>
+								typeof r.trackName === 'string' &&
+								normalizeMusicText(r.trackName) === normalizeMusicText(title)
+						);
 						if (match) {
 							artistName = match.artistName ?? 'Unknown';
 						}
@@ -99,7 +100,11 @@ export const spotify: PlatformProvider = {
 		}
 	},
 
-	async search(title: string, artist: string): Promise<PlatformResult | null> {
+	async search(
+		title: string,
+		artist: string,
+		type: 'song' | 'album' = 'song'
+	): Promise<PlatformResult | null> {
 		if (!env.SPOTIFY_CLIENT_ID || !env.SPOTIFY_CLIENT_SECRET) return null;
 
 		try {
@@ -113,13 +118,25 @@ export const spotify: PlatformProvider = {
 			});
 			const { access_token } = await tokenRes.json();
 
-			const q = encodeURIComponent(`track:${title} artist:${artist}`);
-			const searchRes = await fetch(`https://api.spotify.com/v1/search?q=${q}&type=track&limit=1`, {
-				headers: { Authorization: `Bearer ${access_token}` }
-			});
+			const entity = type === 'album' ? 'album' : 'track';
+			const q = encodeURIComponent(`${entity}:${title} artist:${artist}`);
+			const searchRes = await fetch(
+				`https://api.spotify.com/v1/search?q=${q}&type=${entity}&limit=5`,
+				{
+					headers: { Authorization: `Bearer ${access_token}` }
+				}
+			);
 			if (!searchRes.ok) return null;
 			const data = await searchRes.json();
-			const track = data.tracks?.items?.[0];
+			const candidates = type === 'album' ? data.albums?.items : data.tracks?.items;
+			const track = candidates?.find((candidate: { name?: string; artists?: { name: string }[] }) =>
+				matchesRecording(
+					title,
+					artist,
+					candidate.name,
+					candidate.artists?.map((a) => a.name).join(', ')
+				)
+			);
 			if (!track) return null;
 
 			return {
@@ -127,7 +144,7 @@ export const spotify: PlatformProvider = {
 				url: track.external_urls.spotify,
 				title: track.name,
 				artistName: track.artists.map((a: any) => a.name).join(', '),
-				thumbnailUrl: track.album?.images?.[0]?.url
+				thumbnailUrl: (type === 'album' ? track.images : track.album?.images)?.[0]?.url
 			};
 		} catch {
 			return null;

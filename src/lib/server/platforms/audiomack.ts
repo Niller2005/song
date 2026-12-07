@@ -1,5 +1,5 @@
 import type { PlatformProvider, SongMetadata, PlatformResult } from './types';
-import { searchWeb, parseOpenGraph } from './searchHelper';
+import { searchVerifiedWeb, parseOpenGraph } from './searchHelper';
 
 export const audiomack: PlatformProvider = {
 	name: 'audiomack',
@@ -9,15 +9,18 @@ export const audiomack: PlatformProvider = {
 		return parseOpenGraph(url, 'audiomack');
 	},
 
-	async search(title: string, artist: string): Promise<PlatformResult | null> {
+	async search(
+		title: string,
+		artist: string,
+		type: 'song' | 'album' = 'song'
+	): Promise<PlatformResult | null> {
 		const query = `${title} ${artist} Audiomack`;
-		const url = await searchWeb(query, 'audiomack.com', /\/song\/|\/album\//);
-		if (url) {
-			return {
-				platform: 'audiomack',
-				url
-			};
-		}
-		return null;
+		const result = await searchVerifiedWeb(
+			query,
+			'audiomack.com',
+			{ title, artist, type },
+			type === 'album' ? /^\/[^/]+\/album\/[^/]+\/?$/ : /^\/[^/]+\/song\/[^/]+\/?$/
+		);
+		return result ? { platform: 'audiomack', ...result } : null;
 	}
 };

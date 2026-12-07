@@ -18,8 +18,12 @@ export interface PlatformProvider {
 	name: string;
 	/** Parse a URL - return metadata if this provider handles it, null otherwise */
 	parseUrl(url: string): Promise<SongMetadata | null>;
-	/** Search for a song by title + artist, return the best match URL */
-	search(title: string, artist: string): Promise<PlatformResult | null>;
+	/** Find a matching recording by title, artist, and entity type. */
+	search(
+		title: string,
+		artist: string,
+		type?: SongMetadata['type']
+	): Promise<PlatformResult | null>;
 	/** Extract native ID from provider URL, return null if unable */
 	extractId?(url: string): string | null;
 }

@@ -1,5 +1,5 @@
 import type { PlatformProvider, SongMetadata, PlatformResult } from './types';
-import { searchWeb, parseOpenGraph } from './searchHelper';
+import { searchVerifiedWeb, parseOpenGraph } from './searchHelper';
 
 export const pandora: PlatformProvider = {
 	name: 'pandora',
@@ -9,15 +9,20 @@ export const pandora: PlatformProvider = {
 		return parseOpenGraph(url, 'pandora');
 	},
 
-	async search(title: string, artist: string): Promise<PlatformResult | null> {
+	async search(
+		title: string,
+		artist: string,
+		type: 'song' | 'album' = 'song'
+	): Promise<PlatformResult | null> {
 		const query = `${title} ${artist} Pandora`;
-		const url = await searchWeb(query, 'pandora.com', /\/artist\/|\/album\/|TR:/);
-		if (url) {
-			return {
-				platform: 'pandora',
-				url
-			};
-		}
-		return null;
+		const result = await searchVerifiedWeb(
+			query,
+			'pandora.com',
+			{ title, artist, type },
+			type === 'album'
+				? /^\/artist\/[^/]+\/[^/]+\/AL:[^/]+\/?$/
+				: /^\/artist\/[^/]+\/[^/]+\/[^/]+\/TR:[^/]+\/?$/
+		);
+		return result ? { platform: 'pandora', ...result } : null;
 	}
 };

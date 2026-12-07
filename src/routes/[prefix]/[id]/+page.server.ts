@@ -1,8 +1,5 @@
-import { db } from '$lib/server/db';
-import { songs, platformLinks } from '$lib/server/db/schema';
-import { eq } from 'drizzle-orm';
 import { error, redirect, fail } from '@sveltejs/kit';
-import { lookupSong } from '$lib/server/lookup';
+import { getSongById, lookupSong } from '$lib/server/lookup';
 import type { PageServerLoad, Actions } from './$types';
 
 const VALID_PREFIXES = ['s', 'a', 'y', 'd', 't', 'sc'] as const;
@@ -41,30 +38,21 @@ export const load: PageServerLoad = async ({ params }) => {
 
 	const dbSongId = isUuid(id) ? id : `${prefix}-${id}`;
 
-	const song = await db.query.songs.findFirst({
-		where: eq(songs.id, dbSongId)
-	});
+	const song = await getSongById(dbSongId, `/${prefix}/${id}`);
 
 	if (!song) {
 		throw error(404, 'Song not found');
 	}
 
-	const links = await db.select().from(platformLinks).where(eq(platformLinks.songId, song.id));
-
 	return {
 		song: {
-			id: song.id,
+			id: dbSongId,
 			title: song.title,
 			artistName: song.artistName,
 			thumbnailUrl: song.thumbnailUrl,
 			type: song.type,
 			pageUrl: song.pageUrl || `/${prefix}/${id}`,
-			platforms: links.map((l) => ({
-				platform: l.platform,
-				url: l.url,
-				nativeAppUriMobile: l.nativeAppUriMobile,
-				nativeAppUriDesktop: l.nativeAppUriDesktop
-			}))
+			platforms: song.platforms
 		}
 	};
 };
