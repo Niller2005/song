@@ -94,7 +94,7 @@ const isUuid = (str: string) =>
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str) ||
 	str.startsWith('uuid-');
 
-const MATCHING_VERSION = 1;
+const MATCHING_VERSION = 2;
 const knownPlatforms = new Set(providers.map((provider) => provider.name));
 const refreshes = new Map<string, Promise<void>>();
 

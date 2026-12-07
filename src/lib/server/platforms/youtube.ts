@@ -82,6 +82,103 @@ async function findVerifiedVideo(
 	return null;
 }
 
+interface MusicSearchRun {
+	text: string;
+	navigationEndpoint?: {
+		browseEndpoint?: {
+			browseEndpointContextSupportedConfigs?: {
+				browseEndpointContextMusicConfig?: { pageType?: string };
+			};
+		};
+	};
+}
+
+interface MusicSearchRow {
+	playlistItemData?: { videoId?: string };
+	flexColumns?: {
+		musicResponsiveListItemFlexColumnRenderer?: { text?: { runs?: MusicSearchRun[] } };
+	}[];
+}
+
+function* musicSearchRows(value: unknown): Generator<MusicSearchRow> {
+	if (!value || typeof value !== 'object') return;
+	if ('musicResponsiveListItemRenderer' in value) {
+		const row = value.musicResponsiveListItemRenderer;
+		if (row && typeof row === 'object') yield row as MusicSearchRow;
+		return;
+	}
+	for (const child of Object.values(value)) yield* musicSearchRows(child);
+}
+
+const scriptEscapes: Record<string, string> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f' };
+
+async function searchMusicCatalog(title: string, artist: string): Promise<PlatformResult | null> {
+	const query = encodeURIComponent(normalizeMusicText(`${artist} ${title}`));
+	try {
+		const res = await fetch(`https://music.youtube.com/search?q=${query}`, {
+			headers: {
+				'User-Agent':
+					'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+			},
+			signal: AbortSignal.timeout(6000)
+		});
+		if (!res.ok) return null;
+
+		// Music embeds its search response as a JavaScript string rather than raw JSON.
+		// Decode the escapes as data; never execute the remote script.
+		const candidates: CandidateVideo[] = [];
+		const html = await res.text();
+		for (const [, payload] of html.matchAll(/\bdata:\s*'((?:\\.|[^'\\])*)'/g)) {
+			let data: unknown;
+			try {
+				data = JSON.parse(
+					payload.replace(
+						/\\(?:x([\da-f]{2})|u([\da-f]{4})|(.))/gis,
+						(_, hex, unicode, character) =>
+							hex || unicode
+								? String.fromCharCode(parseInt(hex ?? unicode, 16))
+								: (scriptEscapes[character] ?? character)
+					)
+				);
+			} catch {
+				continue;
+			}
+			for (const row of musicSearchRows(data)) {
+				const id = row.playlistItemData?.videoId;
+				if (!id || !/^[\w-]{11}$/.test(id)) continue;
+				const [main, details] = row.flexColumns ?? [];
+				const candidateTitle = main?.musicResponsiveListItemFlexColumnRenderer?.text?.runs
+					?.map((run) => run.text)
+					.join('');
+				const candidateArtist = details?.musicResponsiveListItemFlexColumnRenderer?.text?.runs
+					?.filter(
+						(run) =>
+							run.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs
+								?.browseEndpointContextMusicConfig?.pageType === 'MUSIC_PAGE_TYPE_ARTIST'
+					)
+					.map((run) => run.text)
+					.join(', ');
+				if (!candidateTitle || !candidateArtist) continue;
+				candidates.push({ id, title: candidateTitle, uploader: candidateArtist });
+			}
+		}
+		return findVerifiedVideo(candidates, 'youtubeMusic', artist, title);
+	} catch {
+		return null;
+	}
+}
+
+const musicCatalogLookups = new Map<string, Promise<PlatformResult | null>>();
+
+function findMusicRelease(title: string, artist: string): Promise<PlatformResult | null> {
+	const key = `${artist}\0${title}`;
+	const pending = musicCatalogLookups.get(key);
+	if (pending) return pending;
+	const search = searchMusicCatalog(title, artist).finally(() => musicCatalogLookups.delete(key));
+	musicCatalogLookups.set(key, search);
+	return search;
+}
+
 export async function pipedFetch(path: string): Promise<Response | null> {
 	for (const instance of PIPED_INSTANCES) {
 		try {
@@ -189,8 +286,7 @@ export const youtube: PlatformProvider = {
 			const data = await res.json();
 
 			return {
-				title: data.title ?? 'Unknown',
-				artistName: data.author_name ?? 'Unknown',
+				...videoRecording(data.title ?? 'Unknown', data.author_name ?? 'Unknown'),
 				thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
 				type: 'song',
 				sourcePlatform: 'youtube'
@@ -202,6 +298,15 @@ export const youtube: PlatformProvider = {
 
 	async search(title: string, artist: string, type = 'song'): Promise<PlatformResult | null> {
 		if (type !== 'song') return null;
+		const release = await findMusicRelease(title, artist);
+		if (release) {
+			return {
+				...release,
+				platform: 'youtube',
+				url: release.url.replace('https://music.youtube.com/', 'https://www.youtube.com/')
+			};
+		}
+
 		const query = `${title} ${artist}`;
 		const encodedQuery = encodeURIComponent(query);
 
@@ -300,8 +405,7 @@ export const youtubeMusic: PlatformProvider = {
 			const data = await res.json();
 
 			return {
-				title: data.title ?? 'Unknown',
-				artistName: data.author_name ?? 'Unknown',
+				...videoRecording(data.title ?? 'Unknown', data.author_name ?? 'Unknown'),
 				thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
 				type: 'song',
 				sourcePlatform: 'youtubeMusic'
@@ -313,6 +417,9 @@ export const youtubeMusic: PlatformProvider = {
 
 	async search(title: string, artist: string, type = 'song'): Promise<PlatformResult | null> {
 		if (type !== 'song') return null;
+		const release = await findMusicRelease(title, artist);
+		if (release) return release;
+
 		const query = `${title} ${artist}`;
 		const encodedQuery = encodeURIComponent(query);
 
