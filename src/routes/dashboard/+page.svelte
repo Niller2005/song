@@ -226,7 +226,7 @@
 				<h2 id="overlay-heading" class="mb-4 text-lg font-semibold">Overlay</h2>
 
 				{#if data.overlayUrl}
-					<p class="mb-2 text-sm text-muted-foreground">Use this URL as a Browser Source in OBS:</p>
+					<p class="mb-2 text-sm text-muted-foreground">OBS Browser Source URL</p>
 					<div class="flex min-w-0 flex-wrap items-center gap-2">
 						<code
 							class="min-w-0 flex-1 basis-48 rounded-lg border border-border bg-sunken px-4 py-2 font-mono text-xs break-all"
@@ -255,7 +255,7 @@
 				{/if}
 
 				{#if data.requestUrl}
-					<p class="mt-6 mb-2 text-sm text-muted-foreground">Song request submission URL:</p>
+					<p class="mt-6 mb-2 text-sm text-muted-foreground">Song request URL</p>
 					<div class="flex min-w-0 flex-wrap items-center gap-2">
 						<code
 							class="min-w-0 flex-1 basis-48 rounded-lg border border-border bg-sunken px-4 py-2 font-mono text-xs break-all"
@@ -376,9 +376,6 @@
 	<div class="mx-auto w-full max-w-md px-4 py-12 text-foreground sm:px-6">
 		<section class="rounded-xl border border-border bg-card p-6">
 			<h1 class="text-3xl font-semibold tracking-tight">Dashboard</h1>
-			<p class="mt-4 text-sm text-muted-foreground">
-				Sign in with Spotify to manage your stream tools.
-			</p>
 			<button
 				onclick={() => authClient.signIn.social({ provider: 'spotify', callbackURL: '/dashboard' })}
 				class="mt-6 inline-flex min-h-9 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary-hover"

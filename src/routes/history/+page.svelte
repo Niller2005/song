@@ -62,9 +62,7 @@
 
 <div class="mx-auto w-full max-w-3xl px-4 py-8 text-foreground sm:py-12">
 	<header class="mb-8">
-		<p class="mb-2 text-xs font-medium tracking-widest text-primary uppercase">Your listening</p>
 		<h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">Listening history</h1>
-		<p class="mt-2 text-sm text-muted-foreground">Your recently played tracks, all in one place.</p>
 	</header>
 
 	{#if $session.isPending}

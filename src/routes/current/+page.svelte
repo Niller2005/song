@@ -138,11 +138,7 @@
 
 <div class="mx-auto w-full max-w-3xl px-4 py-8 text-foreground sm:py-12">
 	<header class="mb-8">
-		<p class="mb-2 text-xs font-medium tracking-widest text-primary uppercase">Live listening</p>
 		<h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">Now playing</h1>
-		<p class="mt-2 text-sm text-muted-foreground">
-			The current track, upcoming requests, and recent plays.
-		</p>
 	</header>
 
 	{#if nowPlaying.notConnected}
@@ -166,7 +162,6 @@
 						<div class="h-16 w-16 shrink-0 rounded-lg bg-sunken"></div>
 					{/if}
 					<div class="min-w-0 flex-1 basis-32">
-						<p class="mb-2 text-xs font-medium text-primary">Playing</p>
 						<p class="text-lg font-semibold break-words">{nowPlaying.title}</p>
 						<p class="text-sm break-words text-muted-foreground">{nowPlaying.artist}</p>
 						{#if progressText}
