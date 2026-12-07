@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { LoaderCircle } from '@lucide/svelte';
+	import darkLockup from '$lib/assets/flup-song.lockup.dark.svg';
+	import lightLockup from '$lib/assets/flup-song.lockup.light.svg';
 	import type { ActionData } from './$types';
 
 	let { form }: { form: ActionData } = $props();
@@ -9,69 +12,72 @@
 	let error = $derived(form && 'error' in form ? form.error : null);
 </script>
 
-<div class="flex min-h-screen flex-col items-center bg-zinc-950 px-4 py-16 text-zinc-100">
-	<div class="w-full max-w-2xl">
-		<div class="mb-12 text-center">
-			<h1 class="mb-2 text-5xl font-bold tracking-tight text-white">Songlink</h1>
-			<p class="text-lg text-zinc-400">Find your music everywhere</p>
-		</div>
+<svelte:head>
+	<title>Music lookup — flup·song</title>
+</svelte:head>
 
-		<form
-			method="POST"
-			action="?/lookup"
-			use:enhance={() => {
-				loading = true;
-				return async ({ update }) => {
+<section class="mx-auto w-full max-w-xl space-y-8 px-4 py-12">
+	<header class="space-y-2 text-center">
+		<h1>
+			<picture>
+				<source media="(prefers-color-scheme: light)" srcset={lightLockup} />
+				<img src={darkLockup} alt="flup·song" class="mx-auto block h-10 w-auto" />
+			</picture>
+		</h1>
+		<p class="text-sm text-muted-foreground">Find your music everywhere</p>
+	</header>
+
+	<form
+		method="POST"
+		action="?/lookup"
+		use:enhance={() => {
+			loading = true;
+			return async ({ update }) => {
+				try {
 					await update();
+				} finally {
 					loading = false;
-				};
-			}}
-			class="mb-10"
-		>
-			<div class="flex gap-3">
-				<input
-					type="url"
-					name="url"
-					placeholder="Paste a Spotify, Apple Music, YouTube, or other music link..."
-					value={form?.url ?? ''}
-					required
-					class="flex-1 rounded-xl border border-zinc-700 bg-zinc-900 px-5 py-3.5 text-zinc-100 placeholder-zinc-500 transition-colors outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20"
-				/>
-				<button
-					type="submit"
-					disabled={loading}
-					class="rounded-xl bg-violet-600 px-7 py-3.5 font-semibold text-white transition-colors hover:bg-violet-500 disabled:opacity-50"
-				>
-					{#if loading}
-						<span class="inline-flex items-center gap-2">
-							<svg class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
-								<circle
-									cx="12"
-									cy="12"
-									r="10"
-									stroke="currentColor"
-									stroke-width="4"
-									class="opacity-25"
-								/>
-								<path
-									fill="currentColor"
-									d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-									class="opacity-75"
-								/>
-							</svg>
-							Searching
-						</span>
-					{:else}
-						Search
-					{/if}
-				</button>
-			</div>
-		</form>
-
+				}
+			};
+		}}
+		aria-busy={loading}
+		class="space-y-4"
+	>
+		<label for="music-url" class="sr-only">Music link</label>
+		<div class="flex gap-2">
+			<input
+				id="music-url"
+				type="url"
+				name="url"
+				placeholder="Paste a music link…"
+				value={form?.url ?? ''}
+				required
+				aria-describedby={error ? 'lookup-error' : undefined}
+				aria-invalid={error ? true : undefined}
+				class="h-9 min-w-0 flex-1 rounded-lg border border-input bg-card px-4 text-base text-foreground placeholder:text-muted-foreground sm:text-sm"
+			/>
+			<button
+				type="submit"
+				disabled={loading}
+				class="inline-flex min-h-9 min-w-24 shrink-0 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+			>
+				{#if loading}
+					<LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
+					Searching…
+				{:else}
+					Search
+				{/if}
+			</button>
+		</div>
 		{#if error}
-			<div class="mb-8 rounded-xl border border-red-800 bg-red-950/50 px-5 py-4 text-red-300">
+			<p
+				id="lookup-error"
+				role="alert"
+				class="rounded-lg bg-destructive-soft p-4 text-sm text-destructive"
+			>
 				{error}
-			</div>
+			</p>
 		{/if}
-	</div>
-</div>
+	</form>
+	<p role="status" class="sr-only">{loading ? 'Finding music on other services.' : ''}</p>
+</section>

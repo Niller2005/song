@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { authClient } from '$lib/auth-client';
 
 	interface HistoryEntry {
@@ -56,100 +57,88 @@
 </script>
 
 <svelte:head>
-	<title>Listening History — Songlink</title>
+	<title>Listening history — flup·song</title>
 </svelte:head>
 
-<div class="flex min-h-screen flex-col items-center bg-zinc-950 px-4 py-16 text-zinc-100">
-	<div class="w-full max-w-2xl">
-		<div class="mb-12 text-center">
-			<h1 class="mb-2 text-4xl font-bold tracking-tight text-white">Listening History</h1>
-			<p class="text-zinc-400">Your recently played tracks</p>
+<div class="mx-auto w-full max-w-3xl px-4 py-8 text-foreground sm:py-12">
+	<header class="mb-8">
+		<p class="mb-2 text-xs font-medium tracking-widest text-primary uppercase">Your listening</p>
+		<h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">Listening history</h1>
+		<p class="mt-2 text-sm text-muted-foreground">Your recently played tracks, all in one place.</p>
+	</header>
+
+	{#if $session.isPending}
+		<div
+			role="status"
+			class="rounded-xl border border-border bg-card p-8 text-sm text-muted-foreground"
+		>
+			Loading…
 		</div>
-
-		{#if $session.isPending}
-			<div class="rounded-xl border border-zinc-700 bg-zinc-900 p-8 text-center">
-				<p class="text-zinc-400">Loading...</p>
-			</div>
-		{:else if !$session.data?.user}
-			<div class="rounded-xl border border-zinc-700 bg-zinc-900 p-8 text-center">
-				<p class="mb-4 text-zinc-300">Sign in to view your listening history.</p>
-				<a
-					href="/current"
-					class="inline-block rounded-xl bg-violet-600 px-7 py-3.5 font-semibold text-white transition-colors hover:bg-violet-500"
-				>
-					Go to Current
-				</a>
-			</div>
-		{:else if loading}
-			<div class="rounded-xl border border-zinc-700 bg-zinc-900 p-8 text-center">
-				<p class="text-zinc-400">Loading history...</p>
-			</div>
-		{:else if error}
-			<div class="rounded-xl border border-red-800 bg-red-950/50 px-5 py-4 text-red-300">
-				{error}
-			</div>
-		{:else if history.length === 0}
-			<div class="rounded-xl border border-zinc-700 bg-zinc-900 p-8 text-center">
-				<p class="text-zinc-400">No listening history yet.</p>
-				<p class="mt-2 text-sm text-zinc-500">Play something on Spotify to start tracking.</p>
-			</div>
-		{:else}
-			<div class="space-y-3">
-				{#each history as entry}
-					<div class="flex items-center gap-4 rounded-xl border border-zinc-800 bg-zinc-900 p-4">
-						{#if entry.albumArt}
-							<img
-								src={entry.albumArt}
-								alt={entry.album ?? ''}
-								class="h-14 w-14 shrink-0 rounded-lg object-cover"
-							/>
-						{:else}
-							<div
-								class="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-zinc-500"
+	{:else if !$session.data?.user}
+		<div class="rounded-xl border border-border bg-card p-8">
+			<p class="font-medium">Sign in to view your listening history.</p>
+			<a
+				href={resolve('/current')}
+				class="mt-4 inline-flex min-h-9 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
+				>Go to now playing</a
+			>
+		</div>
+	{:else if loading}
+		<div
+			role="status"
+			class="rounded-xl border border-border bg-card p-8 text-sm text-muted-foreground"
+		>
+			Loading history…
+		</div>
+	{:else if error}
+		<div
+			role="alert"
+			class="rounded-xl border border-border bg-destructive-soft p-4 text-destructive"
+		>
+			{error}
+		</div>
+	{:else if history.length === 0}
+		<div class="rounded-xl border border-border bg-card p-8">
+			<p class="font-medium">No listening history yet.</p>
+			<p class="mt-2 text-sm text-muted-foreground">Play something on Spotify to start tracking.</p>
+		</div>
+	{:else}
+		<div class="space-y-2">
+			{#each history as entry (entry.id)}
+				<div class="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-card p-4">
+					{#if entry.albumArt}
+						<img
+							src={entry.albumArt}
+							alt={entry.album ?? ''}
+							class="h-16 w-16 shrink-0 rounded-lg object-cover"
+						/>
+					{:else}
+						<div class="h-16 w-16 shrink-0 rounded-lg bg-sunken"></div>
+					{/if}
+					<div class="min-w-0 flex-1 basis-32">
+						{#if entry.spotifyUrl}
+							<a
+								href={entry.spotifyUrl}
+								target="_blank"
+								rel="external noopener noreferrer"
+								class="inline-flex min-h-8 items-center rounded-lg font-semibold break-words hover:text-primary"
 							>
-								♪
-							</div>
+								{entry.title}<span class="sr-only"> on Spotify (opens in a new tab)</span>
+							</a>
+						{:else}
+							<p class="font-semibold break-words">{entry.title}</p>
 						{/if}
-						<div class="min-w-0 flex-1">
-							{#if entry.spotifyUrl}
-								<a
-									href={entry.spotifyUrl}
-									target="_blank"
-									rel="noopener noreferrer"
-									class="block truncate font-semibold text-white hover:text-violet-400"
-								>
-									{entry.title}
-								</a>
-							{:else}
-								<p class="truncate font-semibold text-white">{entry.title}</p>
-							{/if}
-							<p class="truncate text-sm text-zinc-400">{entry.artist}</p>
-							{#if entry.album}
-								<p class="truncate text-xs text-zinc-500">{entry.album}</p>
-							{/if}
-						</div>
-						<div class="shrink-0 text-right">
-							<p class="text-xs text-zinc-500">{formatDate(entry.playedAt)}</p>
-							<p class="text-xs text-zinc-600">{formatTime(entry.playedAt)}</p>
-						</div>
+						<p class="text-sm break-words text-muted-foreground">{entry.artist}</p>
+						{#if entry.album}
+							<p class="mt-1 text-xs break-words text-muted-foreground">{entry.album}</p>
+						{/if}
 					</div>
-				{/each}
-			</div>
-
-			<div class="mt-8 flex justify-center gap-4">
-				<a
-					href="/current"
-					class="rounded-xl bg-zinc-800 px-5 py-3 text-sm font-semibold text-zinc-300 transition-colors hover:bg-zinc-700"
-				>
-					Current
-				</a>
-				<a
-					href="/"
-					class="rounded-xl bg-zinc-800 px-5 py-3 text-sm font-semibold text-zinc-300 transition-colors hover:bg-zinc-700"
-				>
-					Home
-				</a>
-			</div>
-		{/if}
-	</div>
+					<time datetime={entry.playedAt} class="text-xs text-muted-foreground sm:text-right">
+						<span class="block">{formatDate(entry.playedAt)}</span>
+						<span class="mt-1 block font-mono tabular-nums">{formatTime(entry.playedAt)}</span>
+					</time>
+				</div>
+			{/each}
+		</div>
+	{/if}
 </div>

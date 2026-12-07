@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+
 	interface NowPlayingData {
 		isPlaying: boolean;
 		title: string | null;
@@ -21,7 +23,6 @@
 		spotifyUrl: null
 	});
 
-	let visible = $state(true);
 	const apiKey =
 		typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('key') : null;
 	const apiUrl = apiKey ? `/api/current?key=${encodeURIComponent(apiKey)}` : '/api/current';
@@ -33,21 +34,13 @@
 			const json = await res.json();
 			if (json.notConnected) return;
 
-			const prevTitle = data.title;
-
 			data = json;
-
-			if (json.isPlaying && json.title && json.title !== prevTitle) {
-				visible = false;
-				await new Promise((r) => setTimeout(r, 300));
-				visible = true;
-			}
 		} catch {
 			// Silent fail for overlay
 		}
 	}
 
-	$effect(() => {
+	onMount(() => {
 		fetchNowPlaying();
 		const interval = setInterval(fetchNowPlaying, 5000);
 		return () => clearInterval(interval);
@@ -55,24 +48,17 @@
 </script>
 
 <svelte:head>
-	<title>Now Playing Overlay</title>
-	<style>
-		:global(body) {
-			margin: 0 !important;
-			padding: 0 !important;
-			background: transparent !important;
-			overflow: hidden !important;
-		}
-	</style>
+	<title>Now playing overlay — flup·song</title>
 </svelte:head>
 
-<div class="overlay-container" class:visible>
+<div class="song-overlay overlay-container">
 	{#if data.isPlaying && data.title}
-		<div class="now-playing" class:fade-in={visible} class:fade-out={!visible}>
+		<div class="now-playing rounded-xl">
 			{#if data.albumArt}
 				<img src={data.albumArt} alt="" class="album-art" />
 			{/if}
 			<div class="track-info">
+				<p class="label">Now playing</p>
 				<p class="title">{data.title}</p>
 				<p class="artist">{data.artist}</p>
 			</div>
@@ -81,32 +67,41 @@
 </div>
 
 <style>
-	.overlay-container {
-		position: fixed;
-		bottom: 40px;
-		left: 40px;
-		transition: opacity 0.3s ease;
+	:global(html:has(.song-overlay)),
+	:global(body:has(.song-overlay)) {
+		background: transparent !important;
 	}
 
-	.overlay-container:not(.visible) {
-		opacity: 0;
+	:global(body:has(.song-overlay)) {
+		margin: 0;
+		padding: 0;
+		overflow: hidden;
+	}
+
+	.overlay-container {
+		position: fixed;
+		bottom: 32px;
+		left: 32px;
+		right: 32px;
+		font-family: var(--font-sans);
 	}
 
 	.now-playing {
 		display: flex;
 		align-items: center;
 		gap: 16px;
-		background: rgba(0, 0, 0, 0.75);
-		backdrop-filter: blur(12px);
-		border-radius: 16px;
-		padding: 12px 20px 12px 12px;
-		max-width: 420px;
+		width: fit-content;
+		max-width: min(100%, 420px);
+		background: var(--card);
+		color: var(--foreground);
+		border: 1px solid var(--border);
+		padding: 16px;
 	}
 
 	.album-art {
 		width: 64px;
 		height: 64px;
-		border-radius: 8px;
+		border-radius: var(--radius);
 		object-fit: cover;
 		flex-shrink: 0;
 	}
@@ -115,54 +110,37 @@
 		min-width: 0;
 	}
 
+	.label {
+		margin: 0 0 4px;
+		color: var(--primary);
+		font-size: 12px;
+		font-weight: 500;
+	}
+
 	.title {
-		font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+		margin: 0;
 		font-size: 16px;
 		font-weight: 600;
-		color: #fff;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		margin: 0;
+		overflow-wrap: anywhere;
 	}
 
 	.artist {
-		font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-		font-size: 13px;
-		color: rgba(255, 255, 255, 0.7);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		margin: 2px 0 0;
+		margin: 4px 0 0;
+		font-size: 14px;
+		color: var(--muted-foreground);
+		overflow-wrap: anywhere;
 	}
 
-	.fade-in {
-		animation: fadeIn 0.3s ease forwards;
-	}
-
-	.fade-out {
-		animation: fadeOut 0.3s ease forwards;
-	}
-
-	@keyframes fadeIn {
-		from {
-			opacity: 0;
-			transform: translateY(8px);
+	@media (max-width: 480px) {
+		.overlay-container {
+			bottom: 16px;
+			left: 16px;
+			right: 16px;
 		}
-		to {
-			opacity: 1;
-			transform: translateY(0);
-		}
-	}
 
-	@keyframes fadeOut {
-		from {
-			opacity: 1;
-			transform: translateY(0);
-		}
-		to {
-			opacity: 0;
-			transform: translateY(8px);
+		.album-art {
+			width: 48px;
+			height: 48px;
 		}
 	}
 </style>

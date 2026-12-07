@@ -1,9 +1,15 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<script>
+			const light = window.matchMedia('(prefers-color-scheme: light)');
+			const syncTheme = () => document.documentElement.classList.toggle('dark', !light.matches);
+			syncTheme();
+			light.addEventListener('change', syncTheme);
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

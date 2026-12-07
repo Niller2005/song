@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { LogIn } from '@lucide/svelte';
 	import { authClient } from '$lib/auth-client';
 	import type { PageData } from './$types';
 
@@ -139,244 +140,252 @@
 </script>
 
 <svelte:head>
-	<title>Dashboard — Songlink</title>
+	<title>Dashboard — flup·song</title>
 </svelte:head>
 
 {#if $session.data?.user}
-	<div class="min-h-screen bg-zinc-950 px-4 py-12 text-zinc-100">
-		<div class="mx-auto max-w-4xl">
-			<!-- Header -->
-			<div class="mb-10 flex items-center justify-between">
-				<div>
-					<h1 class="text-3xl font-bold tracking-tight text-white">Dashboard</h1>
-					<p class="mt-1 text-zinc-400">{$session.data.user.name}</p>
-				</div>
-				<button
-					onclick={signOut}
-					class="rounded-lg border border-zinc-700 px-4 py-2 text-sm text-zinc-400 transition-colors hover:border-zinc-500 hover:text-zinc-200"
-				>
-					Sign out
-				</button>
+	<div class="mx-auto w-full max-w-5xl px-4 py-8 text-foreground sm:px-6 sm:py-12">
+		<header class="mb-8 flex flex-wrap items-center justify-between gap-4">
+			<div class="min-w-0">
+				<h1 class="text-3xl font-semibold tracking-tight">Dashboard</h1>
+				<p class="mt-2 text-sm break-words text-muted-foreground">{$session.data.user.name}</p>
 			</div>
+			<button
+				onclick={signOut}
+				class="inline-flex min-h-8 items-center justify-center rounded-lg border border-input bg-secondary px-4 py-1 text-sm font-medium text-secondary-foreground hover:bg-secondary-hover"
+			>
+				Sign out
+			</button>
+		</header>
 
-			<div class="grid gap-6 md:grid-cols-2">
-				<!-- Now Playing -->
-				<div class="rounded-xl border border-zinc-800 bg-zinc-900/50 p-6">
-					<h2 class="mb-4 text-lg font-semibold text-zinc-200">Now Playing</h2>
+		<div class="grid gap-6 lg:grid-cols-2">
+			<section
+				aria-labelledby="now-playing-heading"
+				class="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-6"
+			>
+				<h2 id="now-playing-heading" class="mb-4 text-lg font-semibold">Now playing</h2>
 
-					{#if npError}
-						<p class="text-sm text-red-400">{npError}</p>
-					{:else if nowPlaying.isPlaying && nowPlaying.title}
-						<div class="flex items-start gap-4">
-							{#if nowPlaying.albumArt}
-								<img
-									src={nowPlaying.albumArt}
-									alt={nowPlaying.album ?? 'Album art'}
-									class="h-20 w-20 shrink-0 rounded-lg object-cover"
-								/>
-							{/if}
-							<div class="min-w-0 flex-1">
-								<p class="truncate font-semibold text-white">{nowPlaying.title}</p>
-								<p class="truncate text-sm text-zinc-400">{nowPlaying.artist}</p>
-								{#if nowPlaying.album}
-									<p class="truncate text-xs text-zinc-600">{nowPlaying.album}</p>
-								{/if}
-								{#if progressText}
-									<p class="mt-1 text-xs text-zinc-500">{progressText}</p>
-								{/if}
-								{#if nowPlaying.spotifyUrl}
-									<a
-										href={nowPlaying.spotifyUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-										class="mt-2 inline-block rounded-md bg-[#1DB954] px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-[#1ed760]"
-									>
-										Open in Spotify
-									</a>
-								{/if}
-							</div>
-						</div>
-					{:else if nowPlaying.notConnected}
-						<div class="py-8 text-center">
-							<p class="text-sm text-zinc-500">Spotify not connected</p>
-							<button
-								onclick={() =>
-									authClient.signIn.social({ provider: 'spotify', callbackURL: '/dashboard' })}
-								class="mt-3 rounded-lg bg-[#1DB954] px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#1ed760]"
-							>
-								Connect Spotify
-							</button>
-						</div>
-					{:else}
-						<p class="text-sm text-zinc-500">Nothing playing right now.</p>
-					{/if}
-				</div>
-
-				<!-- Overlay Settings -->
-				<div class="rounded-xl border border-zinc-800 bg-zinc-900/50 p-6">
-					<h2 class="mb-4 text-lg font-semibold text-zinc-200">Overlay</h2>
-
-					{#if data.overlayUrl}
-						<p class="mb-3 text-sm text-zinc-400">Use this URL as a Browser Source in OBS:</p>
-						<div class="flex items-center gap-2">
-							<code
-								class="min-w-0 flex-1 truncate rounded-lg bg-zinc-950 px-3 py-2.5 text-xs text-violet-300"
-							>
-								{data.overlayUrl}
-							</code>
-							<button
-								onclick={() => copyToClipboard(data.overlayUrl!, 'overlay')}
-								class="shrink-0 rounded-lg border border-zinc-700 px-3 py-2.5 text-xs text-zinc-400 transition-colors hover:border-zinc-500 hover:text-zinc-200"
-							>
-								{copiedOverlay ? 'Copied!' : 'Copy'}
-							</button>
-						</div>
-						<p class="mt-3 text-xs text-zinc-600">
-							Width: 420px · Height: 120px · Transparent background
-						</p>
-					{:else}
-						<div class="rounded-lg border border-amber-800/50 bg-amber-950/20 px-4 py-3">
-							<p class="text-sm text-amber-400">
-								Set <code class="rounded bg-zinc-950 px-1 text-xs">NOW_PLAYING_API_KEY</code> in your
-								Vercel environment variables to enable the overlay.
-							</p>
-						</div>
-					{/if}
-
-					{#if data.requestUrl}
-						<p class="mt-5 mb-2 text-sm text-zinc-400">Song request submission URL:</p>
-						<div class="flex items-center gap-2">
-							<code
-								class="min-w-0 flex-1 truncate rounded-lg bg-zinc-950 px-3 py-2.5 text-xs text-violet-300"
-							>
-								{data.requestUrl}
-							</code>
-							<button
-								onclick={() => copyToClipboard(data.requestUrl!, 'request')}
-								class="shrink-0 rounded-lg border border-zinc-700 px-3 py-2.5 text-xs text-zinc-400 transition-colors hover:border-zinc-500 hover:text-zinc-200"
-							>
-								{copiedRequest ? 'Copied!' : 'Copy'}
-							</button>
-						</div>
-					{/if}
-				</div>
-			</div>
-
-			<!-- Song Requests -->
-			<div class="mt-6 rounded-xl border border-zinc-800 bg-zinc-900/50 p-6">
-				<div class="mb-4 flex items-center justify-between">
-					<div>
-						<h2 class="text-lg font-semibold text-zinc-200">Song Requests</h2>
-						<p class="text-sm text-zinc-500">
-							{requestCount} pending {requestCount === 1 ? 'request' : 'requests'}
-						</p>
-					</div>
-					{#if data.requestUrl}
-						<button
-							onclick={() => copyToClipboard(data.requestUrl!, 'request')}
-							class="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-400 transition-colors hover:border-zinc-500 hover:text-zinc-200"
-						>
-							{copiedRequest ? 'Copied!' : 'Copy URL'}
-						</button>
-					{/if}
-				</div>
-
-				{#if queuingError}
-					<p class="mb-3 rounded-lg border border-red-800/50 bg-red-950/20 px-3 py-2 text-sm text-red-400">
-						{queuingError}
+				{#if npError}
+					<p role="alert" class="rounded-lg bg-destructive-soft px-4 py-2 text-sm text-destructive">
+						{npError}
 					</p>
-				{/if}
-
-				{#if reqError}
-					<p class="text-sm text-red-400">{reqError}</p>
-				{:else if requests.length === 0}
-					<div class="py-8 text-center">
-						<p class="text-sm text-zinc-500">No requests yet.</p>
-						<p class="mt-1 text-xs text-zinc-600">
-							Share your request URL so viewers can submit songs.
-						</p>
+				{:else if nowPlaying.isPlaying && nowPlaying.title}
+					<div class="flex items-start gap-4">
+						{#if nowPlaying.albumArt}
+							<img
+								src={nowPlaying.albumArt}
+								alt={nowPlaying.album ?? 'Album art'}
+								class="h-16 w-16 shrink-0 rounded-lg object-cover sm:h-20 sm:w-20"
+							/>
+						{/if}
+						<div class="min-w-0 flex-1">
+							<p class="font-semibold break-words">{nowPlaying.title}</p>
+							<p class="mt-1 text-sm break-words text-muted-foreground">{nowPlaying.artist}</p>
+							{#if nowPlaying.album}
+								<p class="mt-1 text-xs break-words text-muted-foreground">{nowPlaying.album}</p>
+							{/if}
+							{#if progressText}
+								<p class="mt-2 font-mono text-xs text-muted-foreground tabular-nums">
+									{progressText}
+								</p>
+							{/if}
+							{#if nowPlaying.spotifyUrl}
+								<a
+									href={nowPlaying.spotifyUrl}
+									target="_blank"
+									rel="external noopener noreferrer"
+									class="mt-4 inline-flex min-h-8 items-center justify-center rounded-lg border border-input bg-secondary px-4 py-1 text-sm font-medium text-secondary-foreground hover:bg-secondary-hover"
+								>
+									Open in Spotify
+								</a>
+							{/if}
+						</div>
+					</div>
+				{:else if nowPlaying.notConnected}
+					<div class="rounded-xl bg-sunken p-6 text-center">
+						<p class="text-sm text-muted-foreground">Spotify not connected</p>
+						<button
+							onclick={() =>
+								authClient.signIn.social({ provider: 'spotify', callbackURL: '/dashboard' })}
+							class="mt-4 inline-flex min-h-8 items-center justify-center rounded-lg bg-primary px-4 py-1 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
+						>
+							Connect Spotify
+						</button>
 					</div>
 				{:else}
-					<div class="space-y-2">
-						{#each requests as req (req.id)}
-							<div
-								class="flex items-center gap-3 rounded-lg border px-4 py-3 transition-colors hover:border-zinc-700 {req.status ===
-								'pending'
-									? 'border-amber-700/40'
-									: req.status === 'queued'
-										? 'border-sky-800/40'
-										: req.status === 'playing'
-											? 'border-green-800/40'
-											: 'border-zinc-800'}"
-							>
-								{#if req.albumArt}
-									<img src={req.albumArt} alt="" class="h-10 w-10 shrink-0 rounded object-cover" />
-								{/if}
-								<div class="min-w-0 flex-1">
-									<p class="truncate text-sm font-medium text-white">{req.title}</p>
-									<p class="truncate text-xs text-zinc-500">{req.artist}</p>
-								</div>
-								<div class="flex shrink-0 items-center gap-2">
-									{#if req.status === 'pending'}
-										{#if req.spotifyTrackId}
-											<button
-												onclick={() => queueRequest(req.id)}
-												disabled={queuingId === req.id}
-												class="rounded-md bg-[#1DB954] px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-[#1ed760] disabled:opacity-50"
-											>
-												{queuingId === req.id ? 'Queuing…' : 'Queue'}
-											</button>
-										{/if}
-										<span
-											class="rounded-full bg-amber-950/50 px-2.5 py-0.5 text-xs font-medium text-amber-400"
-										>
-											pending
-										</span>
-									{:else if req.status === 'queued'}
-										<span
-											class="rounded-full bg-sky-950/50 px-2.5 py-0.5 text-xs font-medium text-sky-400"
-										>
-											queued
-										</span>
-									{:else if req.status === 'playing'}
-										<span
-											class="rounded-full bg-green-950/50 px-2.5 py-0.5 text-xs font-medium text-green-400"
-										>
-											playing
-										</span>
-									{:else}
-										<span
-											class="rounded-full bg-zinc-800 px-2.5 py-0.5 text-xs font-medium text-zinc-500"
-										>
-											played
-										</span>
-									{/if}
-									<span class="text-xs text-zinc-600">{req.requestedBy}</span>
-								</div>
-							</div>
-						{/each}
+					<p class="rounded-xl bg-sunken p-6 text-sm text-muted-foreground">
+						Nothing playing right now.
+					</p>
+				{/if}
+			</section>
+
+			<section
+				aria-labelledby="overlay-heading"
+				class="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-6"
+			>
+				<h2 id="overlay-heading" class="mb-4 text-lg font-semibold">Overlay</h2>
+
+				{#if data.overlayUrl}
+					<p class="mb-2 text-sm text-muted-foreground">Use this URL as a Browser Source in OBS:</p>
+					<div class="flex min-w-0 flex-wrap items-center gap-2">
+						<code
+							class="min-w-0 flex-1 basis-48 rounded-lg border border-border bg-sunken px-4 py-2 font-mono text-xs break-all"
+						>
+							{data.overlayUrl}
+						</code>
+						<button
+							onclick={() => copyToClipboard(data.overlayUrl!, 'overlay')}
+							aria-label={copiedOverlay ? 'Overlay URL copied' : 'Copy overlay URL'}
+							class="inline-flex min-h-8 shrink-0 items-center justify-center rounded-lg border border-input bg-secondary px-4 py-1 text-sm font-medium text-secondary-foreground hover:bg-secondary-hover"
+						>
+							{copiedOverlay ? 'Copied!' : 'Copy'}
+						</button>
+					</div>
+					<p class="mt-2 text-xs text-muted-foreground">
+						Width: 420px · Height: 120px · Transparent background
+					</p>
+				{:else}
+					<div class="rounded-lg bg-warning-soft px-4 py-2">
+						<p class="text-sm text-warning-text">
+							Set <code class="rounded bg-sunken px-1 font-mono text-xs break-all"
+								>NOW_PLAYING_API_KEY</code
+							> in your Vercel environment variables to enable the overlay.
+						</p>
 					</div>
 				{/if}
-			</div>
+
+				{#if data.requestUrl}
+					<p class="mt-6 mb-2 text-sm text-muted-foreground">Song request submission URL:</p>
+					<div class="flex min-w-0 flex-wrap items-center gap-2">
+						<code
+							class="min-w-0 flex-1 basis-48 rounded-lg border border-border bg-sunken px-4 py-2 font-mono text-xs break-all"
+						>
+							{data.requestUrl}
+						</code>
+						<button
+							onclick={() => copyToClipboard(data.requestUrl!, 'request')}
+							aria-label={copiedRequest ? 'Song request URL copied' : 'Copy song request URL'}
+							class="inline-flex min-h-8 shrink-0 items-center justify-center rounded-lg border border-input bg-secondary px-4 py-1 text-sm font-medium text-secondary-foreground hover:bg-secondary-hover"
+						>
+							{copiedRequest ? 'Copied!' : 'Copy'}
+						</button>
+					</div>
+				{/if}
+			</section>
 		</div>
+
+		<section
+			aria-labelledby="requests-heading"
+			class="mt-6 rounded-xl border border-border bg-card p-4 sm:p-6"
+		>
+			<div class="mb-4 flex flex-wrap items-center justify-between gap-4">
+				<div>
+					<h2 id="requests-heading" class="text-lg font-semibold">Song requests</h2>
+					<p class="mt-1 text-sm text-muted-foreground">
+						<span class="font-mono tabular-nums">{requestCount}</span> pending {requestCount === 1
+							? 'request'
+							: 'requests'}
+					</p>
+				</div>
+				{#if data.requestUrl}
+					<button
+						onclick={() => copyToClipboard(data.requestUrl!, 'request')}
+						class="inline-flex min-h-8 items-center justify-center rounded-lg border border-input bg-secondary px-4 py-1 text-sm font-medium text-secondary-foreground hover:bg-secondary-hover"
+					>
+						{copiedRequest ? 'Copied!' : 'Copy URL'}
+					</button>
+				{/if}
+			</div>
+
+			{#if queuingError}
+				<p
+					role="alert"
+					class="mb-4 rounded-lg bg-destructive-soft px-4 py-2 text-sm text-destructive"
+				>
+					{queuingError}
+				</p>
+			{/if}
+
+			{#if reqError}
+				<p role="alert" class="rounded-lg bg-destructive-soft px-4 py-2 text-sm text-destructive">
+					{reqError}
+				</p>
+			{:else if requests.length === 0}
+				<div class="rounded-xl bg-sunken px-4 py-8 text-center">
+					<p class="text-sm text-muted-foreground">No requests yet.</p>
+					<p class="mt-2 text-xs text-muted-foreground">
+						Share your request URL so viewers can submit songs.
+					</p>
+				</div>
+			{:else}
+				<ul class="divide-y divide-border">
+					{#each requests as req (req.id)}
+						<li class="flex flex-wrap items-center gap-4 py-4">
+							{#if req.albumArt}
+								<img src={req.albumArt} alt="" class="h-12 w-12 shrink-0 rounded-lg object-cover" />
+							{/if}
+							<div class="min-w-0 flex-1 basis-32">
+								<p class="text-sm font-medium break-words">{req.title}</p>
+								<p class="mt-1 text-xs break-words text-muted-foreground">{req.artist}</p>
+								<p class="mt-2 text-xs break-words text-muted-foreground">{req.requestedBy}</p>
+							</div>
+							<div class="flex flex-wrap items-center gap-2">
+								{#if req.status === 'pending'}
+									{#if req.spotifyTrackId}
+										<button
+											onclick={() => queueRequest(req.id)}
+											disabled={queuingId === req.id}
+											aria-label={`Queue ${req.title}`}
+											class="inline-flex min-h-8 items-center justify-center rounded-lg bg-primary px-4 py-1 text-sm font-medium text-primary-foreground hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+										>
+											{queuingId === req.id ? 'Queuing…' : 'Queue'}
+										</button>
+									{/if}
+									<span
+										class="inline-flex min-h-6 items-center rounded-full bg-warning-soft px-2 text-xs font-medium text-warning-text"
+									>
+										pending
+									</span>
+								{:else if req.status === 'queued'}
+									<span
+										class="inline-flex min-h-6 items-center rounded-full bg-info-soft px-2 text-xs font-medium text-info-text"
+									>
+										queued
+									</span>
+								{:else if req.status === 'playing'}
+									<span
+										class="inline-flex min-h-6 items-center rounded-full bg-success-soft px-2 text-xs font-medium text-success-text"
+									>
+										playing
+									</span>
+								{:else}
+									<span
+										class="inline-flex min-h-6 items-center rounded-full bg-secondary px-2 text-xs font-medium text-muted-foreground"
+									>
+										played
+									</span>
+								{/if}
+							</div>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</section>
 	</div>
 {:else}
-	<div class="flex min-h-screen flex-col items-center bg-zinc-950 px-4 py-24 text-zinc-100">
-		<div class="w-full max-w-md text-center">
-			<h1 class="mb-3 text-4xl font-bold tracking-tight text-white">Dashboard</h1>
-			<p class="mb-10 text-zinc-400">Sign in with Spotify to manage your stream tools.</p>
-
+	<div class="mx-auto w-full max-w-md px-4 py-12 text-foreground sm:px-6">
+		<section class="rounded-xl border border-border bg-card p-6">
+			<h1 class="text-3xl font-semibold tracking-tight">Dashboard</h1>
+			<p class="mt-4 text-sm text-muted-foreground">
+				Sign in with Spotify to manage your stream tools.
+			</p>
 			<button
 				onclick={() => authClient.signIn.social({ provider: 'spotify', callbackURL: '/dashboard' })}
-				class="inline-flex items-center gap-3 rounded-xl bg-[#1DB954] px-8 py-4 text-lg font-semibold text-white transition-colors hover:bg-[#1ed760]"
+				class="mt-6 inline-flex min-h-9 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
 			>
-				<svg class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor">
-					<path
-						d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z"
-					/>
-				</svg>
+				<LogIn class="h-4 w-4" aria-hidden="true" />
 				Sign in with Spotify
 			</button>
-		</div>
+		</section>
 	</div>
 {/if}
