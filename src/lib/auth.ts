@@ -20,6 +20,7 @@ export const auth = betterAuth({
 			scope: [
 				'user-read-currently-playing',
 				'user-read-playback-state',
+				'user-read-recently-played',
 				'user-modify-playback-state'
 			]
 		}

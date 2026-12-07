@@ -1,39 +1,35 @@
 import { getHistory } from '$lib/server/listening-history';
-import { db } from '$lib/server/db';
-import { account } from '$lib/server/db/schema';
-import { eq } from 'drizzle-orm';
+import { getRecentlyPlayed, getSpotifyAccess } from '$lib/server/spotify';
 import { findYouTubeUrl } from '$lib/server/youtube-lookup';
 import type { RequestHandler } from './$types';
 
-async function getSpotifyUserId(): Promise<string | null> {
-	const accounts = await db.query.account.findMany({
-		where: eq(account.providerId, 'spotify'),
-		columns: { userId: true },
-		limit: 1
-	});
-	return accounts.length > 0 ? accounts[0].userId : null;
-}
+const JSON_HEADERS = {
+	'Content-Type': 'application/json',
+	'Cache-Control': 'public, max-age=0, s-maxage=4'
+};
 
 export const GET: RequestHandler = async ({ url }) => {
-	const userId = await getSpotifyUserId();
-	if (!userId) {
-		return new Response(JSON.stringify([]), {
-			headers: { 'Content-Type': 'application/json' }
-		});
-	}
+	const access = await getSpotifyAccess();
+	if (access.state === 'missing') return new Response('[]', { headers: JSON_HEADERS });
 
 	const limit = Math.min(parseInt(url.searchParams.get('limit') ?? '50'), 100);
-	const history = await getHistory(userId, limit);
+
+	// Spotify lists every recent play, including those while nobody had this site open. Plays
+	// recorded here are the fallback when Spotify refuses, for example before the
+	// recently-played permission is granted.
+	const history =
+		(access.state === 'ready' ? await getRecentlyPlayed(access.accessToken, limit) : null) ??
+		(await getHistory(access.userId, limit)).map((entry) => ({
+			...entry,
+			playedAt: entry.playedAt.toISOString()
+		}));
 
 	const enriched = await Promise.all(
 		history.map(async (entry) => ({
 			...entry,
-			playedAt: entry.playedAt.toISOString(),
 			youtubeUrl: await findYouTubeUrl(entry.spotifyUrl)
 		}))
 	);
 
-	return new Response(JSON.stringify(enriched), {
-		headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }
-	});
+	return new Response(JSON.stringify(enriched), { headers: JSON_HEADERS });
 };

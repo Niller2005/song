@@ -14,6 +14,7 @@
 		spotifyTrackId: string | null;
 		youtubeUrl: string | null;
 		notConnected?: boolean;
+		reconnect?: boolean;
 	}
 
 	interface HistoryEntry {
@@ -28,17 +29,14 @@
 		playedAt: string;
 	}
 
-	interface SongRequest {
+	interface QueueEntry {
 		id: string;
 		title: string;
 		artist: string;
 		albumArt: string | null;
 		spotifyUrl: string | null;
-		spotifyTrackId: string | null;
 		youtubeUrl: string | null;
-		status: 'pending' | 'queued' | 'playing' | 'played';
-		requestedBy: string;
-		requestedAt: string;
+		requestedBy: string | null;
 	}
 
 	let nowPlaying: NowPlayingData = $state({
@@ -55,7 +53,7 @@
 	});
 
 	let history: HistoryEntry[] = $state([]);
-	let queue: SongRequest[] = $state([]);
+	let queue: QueueEntry[] = $state([]);
 	let error = $state<string | null>(null);
 
 	function formatMs(ms: number): string {
@@ -81,30 +79,37 @@
 			: ''
 	);
 
+	// Spotify keeps reporting the track while paused; with nothing reported we show the last one played.
+	let status = $derived(
+		nowPlaying.isPlaying ? 'Playing' : nowPlaying.progress != null ? 'Paused' : 'Last played'
+	);
+
 	async function fetchAll() {
-		const [npRes, histRes] = await Promise.all([
-			fetch('/api/current'),
-			fetch('/api/history?limit=15')
-		]);
+		try {
+			const [npRes, queueRes, histRes] = await Promise.all([
+				fetch('/api/current'),
+				fetch('/api/queue'),
+				fetch('/api/history?limit=5')
+			]);
 
-		if (npRes.ok) {
-			const json = await npRes.json();
-			nowPlaying = json;
+			if (npRes.ok) nowPlaying = await npRes.json();
+			if (queueRes.ok) queue = (await queueRes.json()).queue;
+			if (histRes.ok) {
+				const all: HistoryEntry[] = await histRes.json();
+				history = all.filter(
+					(e) => nowPlaying.spotifyTrackId == null || e.spotifyTrackId !== nowPlaying.spotifyTrackId
+				);
+			}
+
+			error = null;
+		} catch {
+			error = 'Could not refresh. Retrying…';
 		}
-
-		if (histRes.ok) {
-			const all: HistoryEntry[] = await histRes.json();
-			history = all.filter(
-				(e) => nowPlaying.spotifyTrackId == null || e.spotifyTrackId !== nowPlaying.spotifyTrackId
-			);
-		}
-
-		error = null;
 	}
 
 	onMount(() => {
 		fetchAll();
-		const interval = setInterval(fetchAll, 10000);
+		const interval = setInterval(fetchAll, 5000);
 		return () => clearInterval(interval);
 	});
 </script>
@@ -144,13 +149,10 @@
 	{#if nowPlaying.notConnected}
 		<div class="rounded-xl border border-border bg-card p-8">
 			<p class="font-medium">Spotify not connected.</p>
-			<p class="mt-2 text-sm text-muted-foreground">
-				Connect a Spotify account to show currently playing tracks.
-			</p>
 		</div>
 	{:else}
 		<section class="mb-8" aria-label="Current track">
-			{#if nowPlaying.isPlaying && nowPlaying.title}
+			{#if nowPlaying.title}
 				<div class="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-card p-6">
 					{#if nowPlaying.albumArt}
 						<img
@@ -162,9 +164,10 @@
 						<div class="h-16 w-16 shrink-0 rounded-lg bg-sunken"></div>
 					{/if}
 					<div class="min-w-0 flex-1 basis-32">
+						<p class="mb-2 text-xs font-medium text-primary">{status}</p>
 						<p class="text-lg font-semibold break-words">{nowPlaying.title}</p>
 						<p class="text-sm break-words text-muted-foreground">{nowPlaying.artist}</p>
-						{#if progressText}
+						{#if nowPlaying.progress != null && progressText}
 							<p class="mt-2 font-mono text-xs text-muted-foreground tabular-nums">
 								{progressText}
 							</p>
@@ -174,11 +177,14 @@
 				</div>
 			{:else}
 				<div class="rounded-xl border border-border bg-card p-6">
-					<p class="font-medium">Nothing is playing right now.</p>
-					<p class="mt-2 text-sm text-muted-foreground">
-						Play something on Spotify and it'll show up here.
-					</p>
+					<p class="font-medium">Nothing playing.</p>
 				</div>
+			{/if}
+			{#if nowPlaying.reconnect}
+				<p role="alert" class="mt-4 rounded-lg bg-warning-soft px-4 py-2 text-sm text-warning-text">
+					Spotify needs to be reconnected.
+					<a href={resolve('/dashboard')} class="font-medium underline">Reconnect</a>
+				</p>
 			{/if}
 		</section>
 
@@ -186,7 +192,7 @@
 			<h2 id="queue-heading" class="mb-4 text-lg font-semibold tracking-tight">Queue</h2>
 			{#if queue.length === 0}
 				<p class="rounded-xl border border-border bg-sunken p-6 text-sm text-muted-foreground">
-					No queued tracks.
+					Queue is empty.
 				</p>
 			{:else}
 				<div class="space-y-2">
@@ -202,10 +208,9 @@
 								<p class="text-xs break-words text-muted-foreground">{req.artist}</p>
 							</div>
 							<div class="flex flex-wrap items-center gap-2">
-								<span class="rounded-full bg-info-soft px-2 py-1 text-xs font-medium text-info-text"
-									>Queued</span
-								>
-								<span class="text-xs break-words text-muted-foreground">{req.requestedBy}</span>
+								{#if req.requestedBy}
+									<span class="text-xs break-words text-muted-foreground">{req.requestedBy}</span>
+								{/if}
 								{@render trackLinks(req.spotifyUrl, req.youtubeUrl)}
 							</div>
 						</div>

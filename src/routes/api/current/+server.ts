@@ -1,8 +1,11 @@
-import { auth } from '$lib/auth';
-import { db } from '$lib/server/db';
-import { account } from '$lib/server/db/schema';
-import { eq } from 'drizzle-orm';
-import { recordPlay } from '$lib/server/listening-history';
+import { getHistory, recordPlay } from '$lib/server/listening-history';
+import {
+	getRecentlyPlayed,
+	getSpotifyAccess,
+	spotifyGet,
+	type SpotifyAccess,
+	type SpotifyTrack
+} from '$lib/server/spotify';
 import { findYouTubeUrl } from '$lib/server/youtube-lookup';
 import type { RequestHandler } from './$types';
 
@@ -18,6 +21,7 @@ interface NowPlayingResponse {
 	spotifyTrackId: string | null;
 	youtubeUrl: string | null;
 	notConnected?: boolean;
+	reconnect?: boolean;
 }
 
 const NOT_PLAYING: NowPlayingResponse = {
@@ -33,63 +37,71 @@ const NOT_PLAYING: NowPlayingResponse = {
 	youtubeUrl: null
 };
 
-async function getSpotifyUserId(): Promise<string | null> {
-	const accounts = await db.query.account.findMany({
-		where: eq(account.providerId, 'spotify'),
-		columns: { userId: true },
-		limit: 1
-	});
-	return accounts.length > 0 ? accounts[0].userId : null;
+// The answer is identical for every visitor, so the CDN may share it briefly instead of
+// sending every viewer's poll to Spotify.
+const CACHE_CONTROL = 'public, max-age=0, s-maxage=4';
+
+/** Spotify reports nothing while the player is idle; keep showing the last track played. */
+async function withLastPlayed(
+	access: Exclude<SpotifyAccess, { state: 'missing' }>,
+	base: NowPlayingResponse
+): Promise<NowPlayingResponse> {
+	let last: SpotifyTrack | undefined;
+	if (access.state === 'ready') [last] = (await getRecentlyPlayed(access.accessToken, 1)) ?? [];
+	last ??= (await getHistory(access.userId, 1))[0];
+	if (!last) return base;
+	const { title, artist, album, albumArt, spotifyUrl, spotifyTrackId } = last;
+	return {
+		...base,
+		title,
+		artist,
+		album,
+		albumArt,
+		spotifyUrl,
+		spotifyTrackId,
+		youtubeUrl: await findYouTubeUrl(spotifyUrl)
+	};
 }
 
-export const GET: RequestHandler = async ({ request }) => {
-	const userId = await getSpotifyUserId();
-	if (!userId) {
-		return new Response(JSON.stringify({ ...NOT_PLAYING, notConnected: true }), {
-			headers: { 'Content-Type': 'application/json' }
+function respond(body: NowPlayingResponse, asText: boolean): Response {
+	if (!asText) {
+		return new Response(JSON.stringify(body), {
+			headers: { 'Content-Type': 'application/json', 'Cache-Control': CACHE_CONTROL }
 		});
 	}
 
+	// Plain text for chat-bot commands such as Nightbot's urlfetch.
+	const text =
+		body.notConnected || body.reconnect
+			? 'Spotify not connected'
+			: body.title
+				? `${body.title} - ${body.artist ?? 'Unknown'}`
+				: 'Nothing playing';
+	return new Response(text, {
+		headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': CACHE_CONTROL }
+	});
+}
+
+export const GET: RequestHandler = async ({ url }) => {
+	const asText = url.searchParams.get('text') === '1';
+	const access = await getSpotifyAccess();
+	if (access.state === 'missing') return respond({ ...NOT_PLAYING, notConnected: true }, asText);
+	if (access.state === 'reconnect') {
+		return respond(await withLastPlayed(access, { ...NOT_PLAYING, reconnect: true }), asText);
+	}
+
 	try {
-		const accessTokenResult = await auth.api.getAccessToken({
-			body: {
-				providerId: 'spotify',
-				userId
-			},
-			headers: request.headers
-		});
+		const res = await spotifyGet(access.accessToken, '/me/player/currently-playing');
 
-		if (!accessTokenResult?.accessToken) {
-			return new Response(JSON.stringify({ ...NOT_PLAYING, notConnected: true }), {
-				headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }
-			});
+		if (res.status === 401 || res.status === 403) {
+			console.error(`Spotify rejected the stored connection (${res.status})`);
+			return respond(await withLastPlayed(access, { ...NOT_PLAYING, reconnect: true }), asText);
 		}
 
-		const res = await fetch('https://api.spotify.com/v1/me/player/currently-playing', {
-			headers: { Authorization: `Bearer ${accessTokenResult.accessToken}` }
-		});
+		const data = res.status === 200 ? await res.json() : null;
+		const track = data?.item;
+		if (!track) return respond(await withLastPlayed(access, NOT_PLAYING), asText);
 
-		if (res.status === 204) {
-			return new Response(JSON.stringify(NOT_PLAYING), {
-				headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }
-			});
-		}
-
-		if (!res.ok) {
-			return new Response(JSON.stringify(NOT_PLAYING), {
-				headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }
-			});
-		}
-
-		const data = await res.json();
-
-		if (!data.item) {
-			return new Response(JSON.stringify(NOT_PLAYING), {
-				headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }
-			});
-		}
-
-		const track = data.item;
 		const spotifyTrackId: string | null = track.id ?? null;
 		const spotifyUrl = track.external_urls?.spotify ?? null;
 		const result: NowPlayingResponse = {
@@ -101,12 +113,12 @@ export const GET: RequestHandler = async ({ request }) => {
 			progress: data.progress_ms ?? null,
 			duration: track.duration_ms ?? null,
 			spotifyUrl,
-			spotifyTrackId: track.id ?? null,
+			spotifyTrackId,
 			youtubeUrl: await findYouTubeUrl(spotifyUrl)
 		};
 
 		if (result.isPlaying && result.title && spotifyTrackId) {
-			recordPlay(userId!, {
+			recordPlay(access.userId, {
 				title: result.title,
 				artist: result.artist ?? 'Unknown',
 				album: result.album,
@@ -116,12 +128,9 @@ export const GET: RequestHandler = async ({ request }) => {
 			}).catch(() => {});
 		}
 
-		return new Response(JSON.stringify(result), {
-			headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }
-		});
-	} catch {
-		return new Response(JSON.stringify(NOT_PLAYING), {
-			headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }
-		});
+		return respond(result, asText);
+	} catch (err) {
+		console.error('Spotify currently-playing request failed:', err);
+		return respond(await withLastPlayed(access, NOT_PLAYING), asText);
 	}
 };

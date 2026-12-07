@@ -17,6 +17,7 @@
 		duration: number | null;
 		spotifyUrl: string | null;
 		notConnected?: boolean;
+		reconnect?: boolean;
 	}
 
 	interface SongRequest {
@@ -67,10 +68,7 @@
 		try {
 			const res = await fetch('/api/current');
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			const json = await res.json();
-			if (!json.notConnected) {
-				nowPlaying = json;
-			}
+			nowPlaying = await res.json();
 			npError = null;
 		} catch (e) {
 			npError = e instanceof Error ? e.message : 'Failed to fetch';
@@ -201,15 +199,17 @@
 							{/if}
 						</div>
 					</div>
-				{:else if nowPlaying.notConnected}
+				{:else if nowPlaying.notConnected || nowPlaying.reconnect}
 					<div class="rounded-xl bg-sunken p-6 text-center">
-						<p class="text-sm text-muted-foreground">Spotify not connected</p>
+						<p class="text-sm text-muted-foreground">
+							{nowPlaying.reconnect ? 'Spotify needs to be reconnected' : 'Spotify not connected'}
+						</p>
 						<button
 							onclick={() =>
 								authClient.signIn.social({ provider: 'spotify', callbackURL: '/dashboard' })}
 							class="mt-4 inline-flex min-h-8 items-center justify-center rounded-lg bg-primary px-4 py-1 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
 						>
-							Connect Spotify
+							{nowPlaying.reconnect ? 'Reconnect Spotify' : 'Connect Spotify'}
 						</button>
 					</div>
 				{:else}

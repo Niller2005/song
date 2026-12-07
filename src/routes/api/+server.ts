@@ -49,13 +49,54 @@ const spec = {
 			get: {
 				summary: 'Get currently playing Spotify track',
 				description:
-					'Returns the currently playing track from the linked Spotify account. Public endpoint — no authentication required.',
+					'Returns the track from the linked Spotify account: playing, paused, or the last one played when the player is idle (`isPlaying` is false). Public endpoint — no authentication required.',
+				parameters: [
+					{
+						name: 'text',
+						in: 'query',
+						required: false,
+						schema: { type: 'string', enum: ['1'] },
+						description:
+							'Set to `1` for plain text ("Title - Artist"), for chat-bot commands such as Nightbot urlfetch'
+					}
+				],
 				responses: {
 					'200': {
 						description: 'Currently playing state',
 						content: {
 							'application/json': {
 								schema: { $ref: '#/components/schemas/NowPlayingResponse' }
+							},
+							'text/plain': { schema: { type: 'string', example: 'Bohemian Rhapsody - Queen' } }
+						}
+					}
+				}
+			}
+		},
+		'/api/queue': {
+			get: {
+				summary: 'Get the Spotify queue',
+				description:
+					"Returns the next tracks in the linked Spotify account's queue. Tracks added from a viewer request include `requestedBy`. Public endpoint — no authentication required.",
+				responses: {
+					'200': {
+						description: 'Upcoming tracks, next first',
+						content: {
+							'application/json': {
+								schema: {
+									type: 'object',
+									required: ['queue'],
+									properties: {
+										queue: {
+											type: 'array',
+											items: { $ref: '#/components/schemas/QueueEntry' }
+										},
+										reconnect: {
+											type: 'boolean',
+											description: 'True when the Spotify connection must be renewed'
+										}
+									}
+								}
 							}
 						}
 					}
@@ -229,7 +270,7 @@ const spec = {
 			get: {
 				summary: 'Get listening history',
 				description:
-					'Returns recently played tracks from the linked Spotify account. Public endpoint — no authentication required.',
+					'Returns recently played tracks from Spotify, or the plays recorded by this site when Spotify refuses. Public endpoint — no authentication required.',
 				parameters: [
 					{
 						name: 'limit',
@@ -347,8 +388,28 @@ const spec = {
 					},
 					notConnected: {
 						type: 'boolean',
-						description: 'True when no Spotify account is linked or session is missing'
+						description: 'True when no Spotify account is linked'
+					},
+					reconnect: {
+						type: 'boolean',
+						description:
+							'True when the stored Spotify connection no longer works and must be renewed'
 					}
+				}
+			},
+			QueueEntry: {
+				type: 'object',
+				required: ['id', 'title', 'artist'],
+				properties: {
+					id: { type: 'string' },
+					title: { type: 'string', example: 'Bohemian Rhapsody' },
+					artist: { type: 'string', example: 'Queen' },
+					album: { type: 'string', nullable: true },
+					albumArt: { type: 'string', format: 'uri', nullable: true },
+					spotifyUrl: { type: 'string', format: 'uri', nullable: true },
+					spotifyTrackId: { type: 'string', nullable: true },
+					youtubeUrl: { type: 'string', format: 'uri', nullable: true },
+					requestedBy: { type: 'string', nullable: true }
 				}
 			},
 			HistoryEntry: {

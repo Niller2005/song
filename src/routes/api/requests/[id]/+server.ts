@@ -15,10 +15,7 @@ function getUserIdFromApiKey(): Promise<string | null> {
 		.then((accounts) => (accounts.length > 0 ? accounts[0].userId : null));
 }
 
-async function authenticate(
-	request: Request,
-	url: URL
-): Promise<{ userId: string } | null> {
+async function authenticate(request: Request, url: URL): Promise<{ userId: string } | null> {
 	const apiKey = url.searchParams.get('key');
 	const configuredKey = env.NOW_PLAYING_API_KEY;
 
@@ -82,9 +79,10 @@ export const PATCH: RequestHandler = async ({ params, request, url }) => {
 	if (!reqRow.spotifyTrackId) return jsonError('Request has no Spotify track ID', 400);
 
 	try {
+		// Without request headers better-auth trusts the explicit userId; with them it would
+		// demand a session, which `?key=` callers do not have.
 		const accessTokenResult = await auth.api.getAccessToken({
-			body: { providerId: 'spotify', userId: auth_.userId },
-			headers: request.headers
+			body: { providerId: 'spotify', userId: auth_.userId }
 		});
 
 		if (!accessTokenResult?.accessToken) {
@@ -102,10 +100,9 @@ export const PATCH: RequestHandler = async ({ params, request, url }) => {
 		if (!queueRes.ok) {
 			if (queueRes.status === 404) {
 				// No active device — try activating the last available device
-				const devicesRes = await fetch(
-					'https://api.spotify.com/v1/me/player/devices',
-					{ headers: { Authorization: `Bearer ${accessTokenResult.accessToken}` } }
-				);
+				const devicesRes = await fetch('https://api.spotify.com/v1/me/player/devices', {
+					headers: { Authorization: `Bearer ${accessTokenResult.accessToken}` }
+				});
 
 				if (devicesRes.ok) {
 					const { devices } = await devicesRes.json();
