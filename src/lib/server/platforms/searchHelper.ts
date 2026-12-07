@@ -6,7 +6,6 @@ const approvedDomains = [
 	'amazon.com',
 	'anghami.com',
 	'audiomack.com',
-	'audius.co',
 	'boomplay.com',
 	'deezer.com',
 	'napster.com',

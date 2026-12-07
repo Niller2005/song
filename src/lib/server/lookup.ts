@@ -95,13 +95,16 @@ const isUuid = (str: string) =>
 	str.startsWith('uuid-');
 
 const MATCHING_VERSION = 1;
+const knownPlatforms = new Set(providers.map((provider) => provider.name));
 const refreshes = new Map<string, Promise<void>>();
 
-async function findRecording(sourceUrl: string, songId: string) {
-	let metadata: SongMetadata | null = null;
-	for (const provider of providers) {
-		metadata = await provider.parseUrl(sourceUrl);
-		if (metadata) break;
+async function findRecording(sourceUrl: string, songId: string, savedSource?: SongMetadata) {
+	let metadata: SongMetadata | null = savedSource ?? null;
+	if (!metadata) {
+		for (const provider of providers) {
+			metadata = await provider.parseUrl(sourceUrl);
+			if (metadata) break;
+		}
 	}
 
 	if (!metadata) {
@@ -142,9 +145,14 @@ async function findRecording(sourceUrl: string, songId: string) {
 	return { metadata: recording, entries };
 }
 
-async function saveRecording(sourceUrl: string, songId: string, replace: boolean) {
+async function saveRecording(
+	sourceUrl: string,
+	songId: string,
+	replace: boolean,
+	savedSource?: SongMetadata
+) {
 	// Do network work before opening the write transaction.
-	const { metadata, entries } = await findRecording(sourceUrl, songId);
+	const { metadata, entries } = await findRecording(sourceUrl, songId, savedSource);
 	await db.transaction(async (tx) => {
 		const values = {
 			title: metadata.title,
@@ -163,10 +171,10 @@ async function saveRecording(sourceUrl: string, songId: string, replace: boolean
 			await tx.insert(songs).values({ id: songId, ...values, pageUrl: null });
 		}
 		await tx.insert(platformLinks).values(entries);
-		await tx
-			.insert(urlLookups)
-			.values(entries.map((entry) => ({ url: normalizeUrl(entry.url), songId })))
-			.onConflictDoNothing();
+		const aliases = entries
+			.filter((entry) => knownPlatforms.has(entry.platform))
+			.map((entry) => ({ url: normalizeUrl(entry.url), songId }));
+		if (aliases.length) await tx.insert(urlLookups).values(aliases).onConflictDoNothing();
 	});
 }
 
@@ -185,7 +193,18 @@ async function refreshLegacySong(songId: string): Promise<void> {
 			.orderBy(sql`rowid`)
 			.limit(1);
 		if (!source) throw new Error('Cached song has no source URL');
-		await saveRecording(source.url, songId, true);
+		// Retired sources cannot be parsed again. Search using their stored metadata
+		// without exposing the retired link or recreating its URL alias.
+		const savedSource = knownPlatforms.has(source.platform)
+			? undefined
+			: {
+					title: song.title,
+					artistName: song.artistName,
+					thumbnailUrl: song.thumbnailUrl,
+					type: song.type,
+					sourcePlatform: source.platform
+				};
+		await saveRecording(source.url, songId, true, savedSource);
 	})();
 	refreshes.set(songId, refresh);
 	try {
@@ -216,12 +235,14 @@ export async function getSongById(
 		thumbnailUrl: song.thumbnailUrl,
 		type: song.type,
 		pageUrl: song.pageUrl || fallbackPageUrl || `/${prefix}/${shortId}`,
-		platforms: links.map((link) => ({
-			platform: link.platform,
-			url: link.url,
-			nativeAppUriMobile: link.nativeAppUriMobile,
-			nativeAppUriDesktop: link.nativeAppUriDesktop
-		})),
+		platforms: links
+			.filter((link) => knownPlatforms.has(link.platform))
+			.map((link) => ({
+				platform: link.platform,
+				url: link.url,
+				nativeAppUriMobile: link.nativeAppUriMobile,
+				nativeAppUriDesktop: link.nativeAppUriDesktop
+			})),
 		cached: true
 	};
 }
